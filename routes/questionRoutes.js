@@ -119,7 +119,9 @@ function addImageMetadata(question) {
 
   return {
     ...plainQuestion,
-    hasImage: Boolean(plainQuestion.imageContentType || plainQuestion.imageSize),
+    hasImage: Boolean(
+      plainQuestion.imageContentType || plainQuestion.imageSize,
+    ),
   };
 }
 
@@ -233,7 +235,9 @@ async function userCanAccessQuestion(userId, questionId) {
 router.get("/debug-images", async (_req, res) => {
   try {
     const questions = await Question.find()
-      .select("questionText imageData imageContentType imageOriginalName imageSize")
+      .select(
+        "questionText imageData imageContentType imageOriginalName imageSize",
+      )
       .sort({ createdAt: -1, _id: -1 })
       .limit(20)
       .lean();
@@ -270,7 +274,8 @@ router.post(
 
       if (req.file && !isImageMagicBytesAllowed(req.file)) {
         return res.status(400).json({
-          message: "Uploaded image content does not match the selected image type.",
+          message:
+            "Uploaded image content does not match the selected image type.",
         });
       }
 
@@ -287,7 +292,10 @@ router.post(
         return res.status(400).json({ message: validationError });
       }
 
-      const relationship = await validateQuestionRelationship(subjectId, topicId);
+      const relationship = await validateQuestionRelationship(
+        subjectId,
+        topicId,
+      );
       if (!relationship.ok) {
         return res
           .status(relationship.status)
@@ -335,7 +343,9 @@ router.post(
         subjectId,
       }).select("_id");
 
-      const validTopicIds = new Set(topics.map((topic) => topic._id.toString()));
+      const validTopicIds = new Set(
+        topics.map((topic) => topic._id.toString()),
+      );
 
       const invalidTopic = topicIds.find(
         (topicId) => !validTopicIds.has(topicId),
@@ -373,6 +383,33 @@ router.post(
     } catch (error) {
       console.error("Bulk import error:", error);
       res.status(500).json({ message: "Failed to import questions" });
+    }
+  },
+);
+router.delete(
+  "/admin/topic/:topicId/questions",
+  verifyAdminToken,
+  async (req, res) => {
+    try {
+      const { topicId } = req.params;
+
+      if (!mongoose.Types.ObjectId.isValid(topicId)) {
+        return res.status(400).json({ message: "Invalid topic ID" });
+      }
+
+      const result = await Question.deleteMany({ topicId });
+
+      res.json({
+        message: `${result.deletedCount} question${
+          result.deletedCount !== 1 ? "s" : ""
+        } deleted successfully`,
+        deletedCount: result.deletedCount,
+      });
+    } catch (error) {
+      console.error("Delete topic questions error:", error);
+      res.status(500).json({
+        message: "Failed to delete questions under this topic",
+      });
     }
   },
 );
@@ -607,7 +644,8 @@ router.get("/:id", verifyAdminToken, validObjectId("id"), async (req, res) => {
       .populate("topicId", "name")
       .lean();
 
-    if (!question) return res.status(404).json({ message: "Question not found" });
+    if (!question)
+      return res.status(404).json({ message: "Question not found" });
 
     res.json(addImageMetadata(question));
   } catch (error) {
@@ -632,7 +670,8 @@ router.put(
 
       if (req.file && !isImageMagicBytesAllowed(req.file)) {
         return res.status(400).json({
-          message: "Uploaded image content does not match the selected image type.",
+          message:
+            "Uploaded image content does not match the selected image type.",
         });
       }
 
@@ -649,7 +688,10 @@ router.put(
         return res.status(400).json({ message: validationError });
       }
 
-      const relationship = await validateQuestionRelationship(subjectId, topicId);
+      const relationship = await validateQuestionRelationship(
+        subjectId,
+        topicId,
+      );
 
       if (!relationship.ok) {
         return res
@@ -695,20 +737,25 @@ router.put(
   },
 );
 
-router.delete("/:id", verifyAdminToken, validObjectId("id"), async (req, res) => {
-  try {
-    const deletedQuestion = await Question.findByIdAndDelete(req.params.id);
+router.delete(
+  "/:id",
+  verifyAdminToken,
+  validObjectId("id"),
+  async (req, res) => {
+    try {
+      const deletedQuestion = await Question.findByIdAndDelete(req.params.id);
 
-    if (!deletedQuestion) {
-      return res.status(404).json({ message: "Question not found" });
+      if (!deletedQuestion) {
+        return res.status(404).json({ message: "Question not found" });
+      }
+
+      res.json({ message: "Question deleted successfully" });
+    } catch (error) {
+      console.error("Delete question error:", error);
+      res.status(500).json({ message: "Failed to delete question" });
     }
-
-    res.json({ message: "Question deleted successfully" });
-  } catch (error) {
-    console.error("Delete question error:", error);
-    res.status(500).json({ message: "Failed to delete question" });
-  }
-});
+  },
+);
 
 router.use((err, _req, res, _next) => {
   if (err.code === "LIMIT_FILE_SIZE") {
@@ -717,7 +764,9 @@ router.use((err, _req, res, _next) => {
     });
   }
 
-  if (err.message === "Unsupported image type. Upload JPG, PNG, or WEBP only.") {
+  if (
+    err.message === "Unsupported image type. Upload JPG, PNG, or WEBP only."
+  ) {
     return res.status(400).json({ message: err.message });
   }
 
