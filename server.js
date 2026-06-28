@@ -60,7 +60,9 @@ const userAuthRoutes = require("./routes/userAuthRoutes");
 const resultRoutes = require("./routes/resultRoutes");
 const notificationRoutes = require("./routes/notificationRoutes");
 const badgeRoutes = require("./routes/badgeRoutes");
+const contactRoutes = require("./routes/contactRoutes");
 
+app.use("/api/contact", contactRoutes);
 app.use("/api/subjects", subjectRoutes);
 app.use("/api/topics", topicRoutes);
 app.use("/api/questions", questionRoutes);
