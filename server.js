@@ -61,7 +61,9 @@ const resultRoutes = require("./routes/resultRoutes");
 const notificationRoutes = require("./routes/notificationRoutes");
 const badgeRoutes = require("./routes/badgeRoutes");
 const contactRoutes = require("./routes/contactRoutes");
+const quickReviewRoutes = require("./routes/quickReviewRoutes");
 
+app.use("/api/quick-reviews", quickReviewRoutes);
 app.use("/api/contact", contactRoutes);
 app.use("/api/subjects", subjectRoutes);
 app.use("/api/topics", topicRoutes);
