@@ -10,14 +10,36 @@ const { apiLimiter } = require("./middleware/rateLimiter");
 
 const app = express();
 
-// Trust Render/Vercel proxies before middleware that reads client IP addresses.
+const INSTANCE_STARTED_AT = new Date().toISOString();
+const INSTANCE_ID = `${process.pid}-${Date.now()}`;
+
+console.log("INSTANCE STARTED:", {
+  instanceId: INSTANCE_ID,
+  pid: process.pid,
+  startedAt: INSTANCE_STARTED_AT,
+  nodeVersion: process.version,
+});
+
+// Render and Vercel use reverse proxies.
+// This must be configured before middleware that reads the client IP.
 app.set("trust proxy", 1);
 
 app.use(helmet());
-app.use(express.json({ limit: "8mb" }));
-app.use(express.urlencoded({ extended: true, limit: "8mb" }));
 
-// Serve uploaded files if any route uses disk storage now or later.
+app.use(
+  express.json({
+    limit: "8mb",
+  }),
+);
+
+app.use(
+  express.urlencoded({
+    extended: true,
+    limit: "8mb",
+  }),
+);
+
+// Serve uploaded files if any route uses disk storage.
 app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 
 const allowedOrigins = process.env.ALLOWED_ORIGINS
@@ -28,6 +50,8 @@ const allowedOrigins = process.env.ALLOWED_ORIGINS
 
 const corsOptions = {
   origin: (origin, callback) => {
+    // Allow requests without an Origin header, such as Postman,
+    // Render health checks, and direct browser navigation.
     if (!origin) {
       return callback(null, true);
     }
@@ -35,6 +59,11 @@ const corsOptions = {
     if (allowedOrigins.includes(origin)) {
       return callback(null, true);
     }
+
+    console.error("CORS BLOCKED:", {
+      origin,
+      allowedOrigins,
+    });
 
     return callback(new Error(`CORS: origin ${origin} not allowed`));
   },
@@ -49,32 +78,77 @@ const corsOptions = {
 app.use(cors(corsOptions));
 app.options(/.*/, cors(corsOptions));
 
-// Log completed requests so slow or failed routes can be identified.
+/*
+  Global request logger.
+
+  This logs when every request starts and when it finishes.
+  A request that logs REQUEST START but never logs REQUEST END
+  is hanging somewhere inside the backend.
+*/
 app.use((req, res, next) => {
   const startedAt = Date.now();
 
-  res.on("finish", () => {
-    const duration = Date.now() - startedAt;
+  const requestId = req.get("Rndr-Id") || req.get("X-Request-Id") || "none";
 
-    console.log(
-      `${new Date().toISOString()} ${req.method} ` +
-        `${req.originalUrl} ${res.statusCode} ${duration}ms`,
-    );
+  const cloudflareRay = req.get("CF-Ray") || "none";
+
+  console.log("REQUEST START:", {
+    method: req.method,
+    path: req.originalUrl,
+    requestId,
+    cloudflareRay,
+    timestamp: new Date().toISOString(),
+  });
+
+  res.on("finish", () => {
+    console.log("REQUEST END:", {
+      method: req.method,
+      path: req.originalUrl,
+      status: res.statusCode,
+      durationMs: Date.now() - startedAt,
+      requestId,
+      cloudflareRay,
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  res.on("close", () => {
+    if (!res.writableEnded) {
+      console.warn("REQUEST CLOSED BEFORE COMPLETION:", {
+        method: req.method,
+        path: req.originalUrl,
+        durationMs: Date.now() - startedAt,
+        requestId,
+        cloudflareRay,
+      });
+    }
   });
 
   next();
 });
 
-// Apply the API rate limiter after trust proxy is configured.
-app.use("/api", apiLimiter);
+/*
+  Root endpoint.
 
-// Simple route that does not require MongoDB.
+  This confirms that Express is responding.
+  It does not query MongoDB.
+*/
 app.get("/", (_req, res) => {
-  res.status(200).send("Exam Practice API is running");
+  res.status(200).json({
+    message: "Exam Practice API is running",
+    instanceId: INSTANCE_ID,
+    startedAt: INSTANCE_STARTED_AT,
+    timestamp: new Date().toISOString(),
+  });
 });
 
-// Health route that does not perform a database query.
-app.get("/health", (_req, res) => {
+/*
+  Health endpoint.
+
+  Render should use /health as the Health Check Path.
+  This checks both Express and MongoDB.
+*/
+app.get("/health", async (_req, res) => {
   const mongoState = mongoose.connection.readyState;
 
   const mongoStateDescriptions = {
@@ -84,14 +158,77 @@ app.get("/health", (_req, res) => {
     3: "disconnecting",
   };
 
-  res.status(200).json({
-    status: "ok",
+  const baseResponse = {
+    instanceId: INSTANCE_ID,
+    startedAt: INSTANCE_STARTED_AT,
     uptimeSeconds: Math.floor(process.uptime()),
     memory: process.memoryUsage(),
     mongoState,
     mongoStateDescription: mongoStateDescriptions[mongoState] || "unknown",
     timestamp: new Date().toISOString(),
+  };
+
+  if (mongoState !== 1) {
+    return res.status(503).json({
+      status: "unhealthy",
+      ...baseResponse,
+    });
+  }
+
+  try {
+    await mongoose.connection.db.admin().ping();
+
+    return res.status(200).json({
+      status: "ok",
+      ...baseResponse,
+    });
+  } catch (error) {
+    console.error("HEALTH CHECK DATABASE ERROR:", error);
+
+    return res.status(503).json({
+      status: "unhealthy",
+      ...baseResponse,
+      mongoStateDescription: "database ping failed",
+    });
+  }
+});
+
+/*
+  These logs are specifically for diagnosing the global API limiter.
+
+  Interpretation:
+
+  BEFORE LIMITER appears, but AFTER LIMITER does not:
+  The request is getting stuck inside apiLimiter.
+
+  BEFORE LIMITER and AFTER LIMITER both appear:
+  The problem is later in the route or another middleware.
+
+  Neither appears:
+  The request did not reach Express.
+*/
+app.use("/api", (req, _res, next) => {
+  console.log("BEFORE LIMITER:", {
+    method: req.method,
+    path: req.originalUrl,
+    ip: req.ip,
+    timestamp: new Date().toISOString(),
   });
+
+  next();
+});
+
+app.use("/api", apiLimiter);
+
+app.use("/api", (req, _res, next) => {
+  console.log("AFTER LIMITER:", {
+    method: req.method,
+    path: req.originalUrl,
+    ip: req.ip,
+    timestamp: new Date().toISOString(),
+  });
+
+  next();
 });
 
 // Import routes.
@@ -110,19 +247,34 @@ const quickReviewRoutes = require("./routes/quickReviewRoutes");
 
 // Register routes.
 app.use("/api/quick-reviews", quickReviewRoutes);
+
 app.use("/api/contact", contactRoutes);
+
 app.use("/api/subjects", subjectRoutes);
+
 app.use("/api/topics", topicRoutes);
+
 app.use("/api/questions", questionRoutes);
+
 app.use("/api/requests", requestRoutes);
+
 app.use("/api/auth", authRoutes);
+
 app.use("/api/courses", courseRoutes);
+
 app.use("/api/users", userAuthRoutes);
+
 app.use("/api/results", resultRoutes);
+
 app.use("/api/notifications", notificationRoutes);
+
 app.use("/api/badges", badgeRoutes);
 
-// Handle unknown routes.
+/*
+  Unknown route handler.
+
+  This should remain after all valid routes.
+*/
 app.use((req, res) => {
   res.status(404).json({
     message: "Route not found",
@@ -131,16 +283,30 @@ app.use((req, res) => {
   });
 });
 
-// Central error handler.
-app.use((err, _req, res, _next) => {
-  console.error("REQUEST ERROR:", err);
+/*
+  Central Express error handler.
 
-  const status = err.status || err.statusCode || 500;
+  This should be the final Express middleware.
+*/
+app.use((error, req, res, _next) => {
+  console.error("REQUEST ERROR:", {
+    method: req.method,
+    path: req.originalUrl,
+    message: error.message,
+    stack: error.stack,
+    timestamp: new Date().toISOString(),
+  });
+
+  const status = error.status || error.statusCode || 500;
 
   const message =
     process.env.NODE_ENV === "production"
       ? "Something went wrong. Please try again."
-      : err.message;
+      : error.message;
+
+  if (res.headersSent) {
+    return;
+  }
 
   res.status(status).json({
     message,
@@ -149,17 +315,47 @@ app.use((err, _req, res, _next) => {
 
 const PORT = process.env.PORT || 5000;
 
-// Start Express independently so /health can respond even if MongoDB is slow.
+/*
+  Start Express independently of MongoDB.
+
+  This lets /health respond even if MongoDB is temporarily slow
+  or disconnected.
+*/
 const server = app.listen(PORT, "0.0.0.0", () => {
   console.log(`Server running on port ${PORT}`);
 });
 
-// Connect to MongoDB with explicit timeouts.
+/*
+  MongoDB event monitoring.
+*/
+mongoose.connection.on("connected", () => {
+  console.log("MONGODB EVENT: connected");
+});
+
+mongoose.connection.on("disconnected", () => {
+  console.warn("MONGODB EVENT: disconnected");
+});
+
+mongoose.connection.on("reconnected", () => {
+  console.log("MONGODB EVENT: reconnected");
+});
+
+mongoose.connection.on("error", (error) => {
+  console.error("MONGODB EVENT: error", error);
+});
+
+/*
+  Connect to MongoDB with explicit timeouts.
+
+  These prevent a failed database connection from hanging indefinitely.
+*/
 mongoose
   .connect(process.env.MONGO_URI, {
     serverSelectionTimeoutMS: 15000,
     connectTimeoutMS: 15000,
     socketTimeoutMS: 45000,
+    maxPoolSize: 10,
+    minPoolSize: 0,
   })
   .then(() => {
     console.log("MongoDB connected");
@@ -168,22 +364,46 @@ mongoose
     console.error("MongoDB connection failed:", error);
   });
 
-// Log unexpected failures.
+/*
+  Process-level error logs.
+
+  These help identify failures that Express cannot catch.
+*/
 process.on("uncaughtException", (error) => {
-  console.error("UNCAUGHT EXCEPTION:", error);
+  console.error("UNCAUGHT EXCEPTION:", {
+    message: error.message,
+    stack: error.stack,
+    timestamp: new Date().toISOString(),
+  });
 });
 
 process.on("unhandledRejection", (reason) => {
-  console.error("UNHANDLED REJECTION:", reason);
+  console.error("UNHANDLED REJECTION:", {
+    reason,
+    timestamp: new Date().toISOString(),
+  });
 });
 
-// Close connections cleanly when Render stops or replaces the service.
+/*
+  Graceful shutdown.
+
+  Render sends SIGTERM when stopping or replacing an instance.
+*/
+let isShuttingDown = false;
+
 const shutdown = async (signal) => {
+  if (isShuttingDown) {
+    return;
+  }
+
+  isShuttingDown = true;
+
   console.log(`${signal} received. Shutting down gracefully.`);
 
   server.close(async () => {
     try {
       await mongoose.connection.close();
+
       console.log("MongoDB connection closed");
     } catch (error) {
       console.error("Error while closing MongoDB connection:", error);
@@ -193,15 +413,12 @@ const shutdown = async (signal) => {
   });
 
   setTimeout(() => {
-    console.error("Forced shutdown after timeout");
+    console.error("Forced shutdown after 10 seconds");
+
     process.exit(1);
   }, 10000).unref();
 };
 
-process.on("SIGTERM", () => {
-  shutdown("SIGTERM");
-});
+process.on("SIGTERM", () => shutdown("SIGTERM"));
 
-process.on("SIGINT", () => {
-  shutdown("SIGINT");
-});
+process.on("SIGINT", () => shutdown("SIGINT"));
