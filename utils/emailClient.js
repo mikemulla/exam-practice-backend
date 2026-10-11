@@ -24,6 +24,7 @@ async function sendEmail({ to, subject, html, text, attachments = [] }) {
 
   const response = await fetch("https://api.brevo.com/v3/smtp/email", {
     method: "POST",
+    signal: AbortSignal.timeout(15000),
     headers: {
       accept: "application/json",
       "api-key": process.env.BREVO_API_KEY,

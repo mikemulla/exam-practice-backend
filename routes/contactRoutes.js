@@ -75,26 +75,9 @@ router.post("/", subjectRequestLimiter, async (req, res) => {
       });
     }
 
-    res.status(202).json({
-      message: "Message received and will be reviewed.",
-    });
-
-    sendContactEmail({
-      name,
-      email,
-      category,
-      subject,
-      message,
-    })
-      .then(() => {
-        console.log(`Contact email sent to ${getContactReceiverEmail()}`);
-      })
-      .catch((mailError) => {
-        console.error("Brevo contact email failed. Message was received:", {
-          email,
-          error: mailError,
-        });
-      });
+    // Only report success once the email provider accepts the message.
+    await sendContactEmail({ name, email, category, subject, message });
+    res.status(200).json({ message: "Your message has been submitted to our email service." });
   } catch (error) {
     console.error("Contact form error:", error);
     res.status(500).json({ message: "Failed to receive contact message." });
