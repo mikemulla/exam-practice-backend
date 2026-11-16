@@ -5,6 +5,8 @@ const Subject = require("../models/Subject");
 const Topic = require("../models/Topic");
 const User = require("../models/User");
 const Badge = require("../models/Badge");
+const Question = require("../models/Question");
+const { snapshotAnswers } = require("../utils/submittedAnswers");
 const {
   verifyUserToken,
   verifyAdminToken,
@@ -114,7 +116,12 @@ function calculateStreakFromDateStrings(dateStrings) {
 
 router.post("/", verifyUserToken, resultValidation, async (req, res) => {
   try {
-    const { subjectId, topicId, score, total, timeTaken, mode } = req.body;
+    const { subjectId, topicId, score, total, timeTaken, mode, submissionId, answers } = req.body;
+
+    if (submissionId) {
+      const existing = await TestResult.findOne({ userId: req.userId, submissionId });
+      if (existing) return res.status(200).json({ ...existing.toObject(), unlockedBadges: [] });
+    }
 
     const user = await User.findById(req.userId);
     if (!user) return res.status(404).json({ message: "User not found" });
@@ -140,27 +147,40 @@ router.post("/", verifyUserToken, resultValidation, async (req, res) => {
       }
     }
 
+    const snapshots = answers === undefined ? undefined : await snapshotAnswers({
+      answers, total: Number(total), subjectId, topicId, Question,
+    });
+    const finalScore = snapshots ? snapshots.filter(q => q.selectedAnswer === q.correctAnswer).length : Number(score);
     const result = await TestResult.create({
       userId: req.userId,
       subjectId,
       topicId: topicId || null,
-      score: Number(score),
+      score: finalScore,
       total: Number(total),
       timeTaken: Number(timeTaken),
       mode: mode || (topicId ? "topic" : "subject"),
+      ...(submissionId ? { submissionId } : {}),
+      ...(snapshots ? { answers: snapshots, submittedAt: new Date() } : {}),
     });
 
     const unlockedBadges = await unlockBadges({
       userId: req.userId,
-      score: Number(score),
+      score: finalScore,
       total: Number(total),
     });
 
+    const publicResult = result.toObject();
+    delete publicResult.answers;
     res.status(201).json({
-      ...result.toObject(),
+      ...publicResult,
       unlockedBadges,
     });
   } catch (error) {
+    if (error.code === 11000 && req.body.submissionId) {
+      const existing = await TestResult.findOne({ userId: req.userId, submissionId: req.body.submissionId });
+      if (existing) return res.status(200).json({ ...existing.toObject(), unlockedBadges: [] });
+    }
+    if (error.status) return res.status(error.status).json({ message: error.message });
     console.error("Error saving result:", error);
     res.status(500).json({ message: "Failed to save result" });
   }

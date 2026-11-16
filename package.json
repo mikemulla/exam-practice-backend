@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
+    "test:tutor": "node --test tests/tutor.test.cjs",
     "test:contact": "node --test tests/contact.test.cjs",
     "test": "echo \"Error: no test specified\" && exit 1",
     "start": "node server.js",

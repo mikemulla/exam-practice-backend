@@ -1,0 +1,59 @@
+Post-submission mistake tutor
+
+Deploy the updated backend before the frontend. Configure GEMINI_API_KEY on the
+backend hosting service and optionally GEMINI_TUTOR_MODEL. The local .env is not
+uploaded automatically. Never put the key in the frontend or a VITE_ variable.
+Node 22 or newer is recommended; the implementation uses built-in fetch.
+
+The backend saves a canonical question snapshot when a test is submitted,
+computes the score from the saved answer key, and associates the snapshot with
+the authenticated student. A submission UUID makes result-save retries safe.
+Older clients may still save score-only results, but those results cannot open
+the tutor. Existing results and questions are preserved. Stop-test corrections
+do not enable tutoring. New completed and timed-out submissions do.
+
+Each missed question gets a separate saved conversation. Opening the tutor asks
+for the student's reasoning without calling Gemini. Gemini receives the saved
+question, options, student selection, correct answer, explanation, recent
+conversation, and any matching lecture excerpt. It does not receive the student's
+name, email, token, or account ID. Question images are not sent in this version;
+the tutor is instructed not to interpret missing images.
+
+data/tutor-sources.json matches 774 unique generated Hematology question/answer
+pairs to their source excerpts. Older questions fall back to their explanation.
+This is a static excerpt map, not access to every original lecture or future
+uploads. New source-backed imports must extend the map or add equivalent source
+storage. The model is instructed to acknowledge insufficient evidence.
+
+Practice question answers and explanations remain server-side until the student
+submits an option. The server validates four unique options and requires an exact
+correctAnswer match. Checking an answer does not call Gemini. AI-generated
+educational content still requires instructor oversight; structural validation
+does not establish medical accuracy.
+
+MongoDB creates TutorConversation and TutorQuota collections and their indexes
+through Mongoose. Ensure index creation is enabled at deployment. Do not disable
+the conversation unique index or the TestResult submissionId partial unique index:
+these protect against duplicate saves across server instances.
+
+Default limits: 4 tutor calls per student per minute, 20 per student per day,
+12 globally per minute, 400 globally per day, and 8 per question conversation.
+Daily buckets use America/Los_Angeles. Shared Mongo counters reserve capacity
+before calls; failures can consume a reservation. There is no automatic retry
+of Gemini requests. The three environment settings in .env.tutor.example can
+lower limits. Other applications using the same Gemini project are not included
+in these counters, so provider limits may still be reached. These request caps
+are not a currency spending cap if paid API billing is enabled.
+
+Verification:
+  npm run test:tutor
+  npm run test:contact
+Frontend:
+  npm run build
+
+Tutor tests use an isolated in-memory repository and mocked Gemini responses;
+they never connect to the live database or consume API credits. Browser preview
+verified opening, entering reasoning, selecting a practice answer, and revealing
+feedback after submission. A live Gemini and hosted-database smoke test remains
+necessary after deployment. Existing SubjectTestPage lint findings (unused
+image/filter state and an image-preload effect dependency) predate this feature.

@@ -240,6 +240,7 @@ const authRoutes = require("./routes/authRoutes");
 const courseRoutes = require("./routes/courseRoutes");
 const userAuthRoutes = require("./routes/userAuthRoutes");
 const resultRoutes = require("./routes/resultRoutes");
+const tutorRoutes = require("./routes/tutorRoutes");
 const notificationRoutes = require("./routes/notificationRoutes");
 const badgeRoutes = require("./routes/badgeRoutes");
 const contactRoutes = require("./routes/contactRoutes");
@@ -265,6 +266,7 @@ app.use("/api/courses", courseRoutes);
 app.use("/api/users", userAuthRoutes);
 
 app.use("/api/results", resultRoutes);
+app.use("/api/results", tutorRoutes);
 
 app.use("/api/notifications", notificationRoutes);
 

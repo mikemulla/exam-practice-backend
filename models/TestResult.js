@@ -38,8 +38,23 @@ const testResultSchema = new mongoose.Schema(
     },
     mode: {
       type: String,
-      enum: ["subject", "topic"],
+      enum: ["subject", "topic", "random"],
       default: "subject",
+    },
+    submissionId: { type: String },
+    submittedAt: { type: Date },
+    answers: {
+      type: [new mongoose.Schema({
+        questionId: { type: mongoose.Schema.Types.ObjectId, required: true },
+        questionText: String,
+        options: [String],
+        correctAnswer: String,
+        explanation: String,
+        selectedAnswer: { type: String, default: null },
+        hasImage: Boolean,
+      }, { _id: false })],
+      default: undefined,
+      select: false,
     },
   },
   { timestamps: true },
@@ -47,5 +62,8 @@ const testResultSchema = new mongoose.Schema(
 
 testResultSchema.index({ userId: 1, createdAt: -1 });
 testResultSchema.index({ userId: 1, subjectId: 1 });
+testResultSchema.index({ userId: 1, submissionId: 1 }, {
+  unique: true, partialFilterExpression: { submissionId: { $type: "string" } },
+});
 
 module.exports = mongoose.model("TestResult", testResultSchema);

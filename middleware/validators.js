@@ -265,7 +265,9 @@ const resultValidation = [
     .toInt()
     .isInt({ min: 0, max: MAX_TIME_TAKEN_SECONDS })
     .withMessage("timeTaken must be between 0 and 86400 seconds"),
-  body("mode").optional().isIn(["subject", "topic"]).withMessage("mode must be 'subject' or 'topic'"),
+  body("mode").optional().isIn(["subject", "topic", "random"]).withMessage("Invalid test mode"),
+  body("submissionId").optional().isUUID().withMessage("Invalid submission ID"),
+  body("answers").optional().isArray({ min: 1, max: 2000 }).withMessage("Invalid submitted answers"),
   validate,
 ];
 
