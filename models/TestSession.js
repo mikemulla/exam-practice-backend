@@ -1,0 +1,51 @@
+const mongoose = require("mongoose");
+
+// A test session records exactly which questions a student was given, together
+// with a server-only snapshot of the answers. Answers never leave the server
+// until the session is submitted, and each session can be graded only once.
+const sessionQuestionSchema = new mongoose.Schema(
+  {
+    questionId: { type: mongoose.Schema.Types.ObjectId, required: true },
+    questionText: String,
+    options: [String],
+    correctAnswer: String,
+    explanation: String,
+    hasImage: Boolean,
+  },
+  { _id: false },
+);
+
+const testSessionSchema = new mongoose.Schema(
+  {
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
+    subjectId: { type: mongoose.Schema.Types.ObjectId, ref: "Subject", required: true },
+    topicId: { type: mongoose.Schema.Types.ObjectId, ref: "Topic", default: null },
+    mode: { type: String, enum: ["subject", "topic", "random", "retry", "mistakes", "review"], required: true },
+    duration: { type: Number, required: true }, // seconds allowed for the test
+    questions: { type: [sessionQuestionSchema], default: [] },
+    startedAt: { type: Date, required: true, default: Date.now },
+    // Sessions are deleted automatically one day after they start.
+    expiresAt: { type: Date, required: true },
+    submittedAt: { type: Date, default: null },
+    stopped: { type: Boolean, default: false },
+    score: { type: Number, default: null },
+    timeTaken: { type: Number, default: null },
+    resultId: { type: mongoose.Schema.Types.ObjectId, ref: "TestResult", default: null },
+    // Saved while the test is in progress, so it can be resumed.
+    progress: {
+      answers: {
+        type: [new mongoose.Schema({ questionId: mongoose.Schema.Types.ObjectId, selectedAnswer: String }, { _id: false })],
+        default: [],
+      },
+      flagged: { type: [mongoose.Schema.Types.ObjectId], default: [] },
+      index: { type: Number, default: 0 },
+      savedAt: { type: Date, default: null },
+    },
+  },
+  { timestamps: true },
+);
+
+testSessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+testSessionSchema.index({ userId: 1, submittedAt: 1, startedAt: -1 });
+
+module.exports = mongoose.model("TestSession", testSessionSchema);

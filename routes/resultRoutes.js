@@ -1,91 +1,13 @@
 const express = require("express");
 const mongoose = require("mongoose");
 const TestResult = require("../models/TestResult");
-const Subject = require("../models/Subject");
-const Topic = require("../models/Topic");
-const User = require("../models/User");
-const Badge = require("../models/Badge");
-const Question = require("../models/Question");
-const { snapshotAnswers } = require("../utils/submittedAnswers");
 const {
   verifyUserToken,
   verifyAdminToken,
 } = require("../middleware/authMiddleware");
-const {
-  resultValidation,
-  paginationValidation,
-} = require("../middleware/validators");
+const { paginationValidation } = require("../middleware/validators");
 
 const router = express.Router();
-
-const BADGES = [
-  {
-    key: "first_test",
-    title: "First Test Completed",
-    icon: "🏁",
-    description: "Completed your first practice test",
-    check: ({ totalTests }) => totalTests >= 1,
-  },
-  {
-    key: "hundred_questions",
-    title: "100 Questions Answered",
-    icon: "🧠",
-    description: "Answered 100 questions",
-    check: ({ totalQuestions }) => totalQuestions >= 100,
-  },
-  {
-    key: "perfect_score",
-    title: "Perfect Score",
-    icon: "🎯",
-    description: "Scored 100% in a test",
-    check: ({ score, total }) => total > 0 && score === total,
-  },
-];
-
-async function unlockBadges({ userId, score, total }) {
-  const [totalTests, totalQuestionsRow, existingBadges] = await Promise.all([
-    TestResult.countDocuments({ userId }),
-    TestResult.aggregate([
-      { $match: { userId: new mongoose.Types.ObjectId(userId) } },
-      {
-        $group: {
-          _id: null,
-          total: { $sum: "$total" },
-        },
-      },
-    ]),
-    Badge.find({ userId }),
-  ]);
-
-  const existingKeys = new Set(existingBadges.map((badge) => badge.key));
-
-  const context = {
-    score,
-    total,
-    totalTests,
-    totalQuestions: totalQuestionsRow?.[0]?.total || 0,
-  };
-
-  const unlocked = [];
-
-  for (const badge of BADGES) {
-    if (existingKeys.has(badge.key)) continue;
-
-    if (badge.check(context)) {
-      const created = await Badge.create({
-        userId,
-        key: badge.key,
-        title: badge.title,
-        icon: badge.icon,
-        description: badge.description,
-      });
-
-      unlocked.push(created);
-    }
-  }
-
-  return unlocked;
-}
 
 function getPagination(req) {
   const page = Math.max(Number(req.query.page || 1), 1);
@@ -114,76 +36,13 @@ function calculateStreakFromDateStrings(dateStrings) {
   return streak;
 }
 
-router.post("/", verifyUserToken, resultValidation, async (req, res) => {
-  try {
-    const { subjectId, topicId, score, total, timeTaken, mode, submissionId, answers } = req.body;
-
-    if (submissionId) {
-      const existing = await TestResult.findOne({ userId: req.userId, submissionId });
-      if (existing) return res.status(200).json({ ...existing.toObject(), unlockedBadges: [] });
-    }
-
-    const user = await User.findById(req.userId);
-    if (!user) return res.status(404).json({ message: "User not found" });
-
-    const subject = await Subject.findOne({
-      _id: subjectId,
-      courseId: user.courseId,
-      level: user.level,
-    });
-
-    if (!subject) {
-      return res.status(403).json({
-        message: "You are not allowed to save a result for this subject",
-      });
-    }
-
-    if (topicId) {
-      const topic = await Topic.findOne({ _id: topicId, subjectId });
-      if (!topic) {
-        return res.status(400).json({
-          message: "Topic does not belong to selected subject",
-        });
-      }
-    }
-
-    const snapshots = answers === undefined ? undefined : await snapshotAnswers({
-      answers, total: Number(total), subjectId, topicId, Question,
-    });
-    const finalScore = snapshots ? snapshots.filter(q => q.selectedAnswer === q.correctAnswer).length : Number(score);
-    const result = await TestResult.create({
-      userId: req.userId,
-      subjectId,
-      topicId: topicId || null,
-      score: finalScore,
-      total: Number(total),
-      timeTaken: Number(timeTaken),
-      mode: mode || (topicId ? "topic" : "subject"),
-      ...(submissionId ? { submissionId } : {}),
-      ...(snapshots ? { answers: snapshots, submittedAt: new Date() } : {}),
-    });
-
-    const unlockedBadges = await unlockBadges({
-      userId: req.userId,
-      score: finalScore,
-      total: Number(total),
-    });
-
-    const publicResult = result.toObject();
-    delete publicResult.answers;
-    res.status(201).json({
-      ...publicResult,
-      unlockedBadges,
-    });
-  } catch (error) {
-    if (error.code === 11000 && req.body.submissionId) {
-      const existing = await TestResult.findOne({ userId: req.userId, submissionId: req.body.submissionId });
-      if (existing) return res.status(200).json({ ...existing.toObject(), unlockedBadges: [] });
-    }
-    if (error.status) return res.status(error.status).json({ message: error.message });
-    console.error("Error saving result:", error);
-    res.status(500).json({ message: "Failed to save result" });
-  }
+// Results are now created only by POST /api/tests/:sessionId/submit, which grades
+// the answers on the server. Accepting a score sent by the browser let anyone
+// record any score they liked, so this old route is permanently closed.
+router.post("/", verifyUserToken, (_req, res) => {
+  res.status(410).json({
+    message: "Bambo has been updated. Please refresh the page and take the test again.",
+  });
 });
 
 router.get(

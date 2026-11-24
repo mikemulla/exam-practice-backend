@@ -306,6 +306,7 @@ router.post(
       }
 
       user.password = await bcrypt.hash(password, 12);
+      user.passwordChangedAt = new Date();
       user.resetPasswordToken = null;
       user.resetPasswordExpires = null;
       await user.save();

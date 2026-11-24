@@ -241,6 +241,12 @@ const courseRoutes = require("./routes/courseRoutes");
 const userAuthRoutes = require("./routes/userAuthRoutes");
 const resultRoutes = require("./routes/resultRoutes");
 const tutorRoutes = require("./routes/tutorRoutes");
+const { createDefaultTestRouter } = require("./routes/testRoutes");
+const { createDefaultLeaderboardRouter } = require("./routes/leaderboardRoutes");
+const { createDefaultReportRouter } = require("./routes/reportRoutes");
+const { createDefaultDigestRouter } = require("./routes/digestRoutes");
+const { createSessionRouter } = require("./routes/sessionRoutes");
+const { isDigestWindow } = require("./utils/weeklyDigest");
 const notificationRoutes = require("./routes/notificationRoutes");
 const badgeRoutes = require("./routes/badgeRoutes");
 const contactRoutes = require("./routes/contactRoutes");
@@ -267,6 +273,29 @@ app.use("/api/users", userAuthRoutes);
 
 app.use("/api/results", resultRoutes);
 app.use("/api/results", tutorRoutes);
+
+app.use("/api/tests", createDefaultTestRouter());
+
+app.use("/api/leaderboard", createDefaultLeaderboardRouter());
+
+app.use("/api/reports", createDefaultReportRouter());
+
+app.use("/api/me", createSessionRouter({ User: require("./models/User") }));
+
+const digest = createDefaultDigestRouter();
+app.use("/api/digest", digest.router);
+
+// Weekly progress email: checks every hour and sends on Sunday evening (Lagos time).
+// Students emailed in the last 6 days are skipped, so running more than once is safe.
+// Set DIGEST_AUTO=off to disable (for example if an external scheduler calls /api/digest/run).
+if (process.env.DIGEST_AUTO !== "off" && process.env.NODE_ENV !== "test") {
+  const tick = () => {
+    if (!isDigestWindow(new Date()) || !process.env.BREVO_API_KEY || !process.env.EMAIL_FROM_EMAIL) return;
+    digest.run({ trigger: "schedule" }).catch((error) => console.error("Scheduled weekly email failed:", error));
+  };
+  setInterval(tick, 60 * 60 * 1000).unref();
+  setTimeout(tick, 60 * 1000).unref();
+}
 
 app.use("/api/notifications", notificationRoutes);
 

@@ -231,34 +231,6 @@ async function userCanAccessQuestion(userId, questionId) {
   );
 }
 
-// TEMP DEBUG ROUTE: remove after confirming images are saving.
-router.get("/debug-images", async (_req, res) => {
-  try {
-    const questions = await Question.find()
-      .select(
-        "questionText imageData imageContentType imageOriginalName imageSize",
-      )
-      .sort({ createdAt: -1, _id: -1 })
-      .limit(20)
-      .lean();
-
-    res.json(
-      questions.map((q) => ({
-        id: q._id,
-        questionText: q.questionText,
-        hasImageData: !!q.imageData,
-        imageContentType: q.imageContentType || null,
-        imageOriginalName: q.imageOriginalName || null,
-        imageSize: q.imageSize || 0,
-        imageDataLength: q.imageData ? q.imageData.length : 0,
-      })),
-    );
-  } catch (error) {
-    console.error("Debug images error:", error);
-    res.status(500).json({ message: "Failed to debug question images" });
-  }
-});
-
 router.post(
   "/",
   verifyAdminToken,
@@ -524,7 +496,9 @@ router.get(
       const questions = await Question.find({
         subjectId: req.params.subjectId,
       })
-        .select("-imageData")
+        // Students never receive answers or explanations here; they are only revealed
+        // after a test is graded by POST /api/tests/:sessionId/submit.
+        .select("-imageData -correctAnswer -explanation")
         .sort({ createdAt: -1, _id: -1 })
         .lean();
 
@@ -566,7 +540,9 @@ router.get(
       }
 
       const questions = await Question.find({ topicId: req.params.topicId })
-        .select("-imageData")
+        // Students never receive answers or explanations here; they are only revealed
+        // after a test is graded by POST /api/tests/:sessionId/submit.
+        .select("-imageData -correctAnswer -explanation")
         .sort({ createdAt: -1, _id: -1 })
         .lean();
 

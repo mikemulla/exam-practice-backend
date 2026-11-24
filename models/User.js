@@ -31,6 +31,13 @@ const userSchema = new mongoose.Schema(
       enum: [100, 200, 300, 400, 500, 600],
       index: true,
     },
+    // Weekly progress email (students can switch it off; one-click unsubscribe link in each email).
+    weeklyDigest: { type: Boolean, default: true },
+    // Which version of the in-app intro slideshow the student has seen (0 = none).
+    onboardingVersion: { type: Number, default: 0 },
+    // Logins issued before this time can't be renewed (set when the password is reset).
+    passwordChangedAt: { type: Date, default: null },
+    lastDigestAt: { type: Date, default: null },
     resetPasswordToken: {
       type: String,
       default: null,

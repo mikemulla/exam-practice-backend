@@ -1,4 +1,4 @@
-async function sendEmail({ to, subject, html, text, attachments = [] }) {
+async function sendEmail({ to, subject, html, text, attachments = [], headers = null }) {
   if (!process.env.BREVO_API_KEY) {
     throw new Error("BREVO_API_KEY is not configured");
   }
@@ -20,6 +20,10 @@ async function sendEmail({ to, subject, html, text, attachments = [] }) {
 
   if (attachments.length > 0) {
     payload.attachment = attachments;
+  }
+
+  if (headers) {
+    payload.headers = headers;
   }
 
   const response = await fetch("https://api.brevo.com/v3/smtp/email", {

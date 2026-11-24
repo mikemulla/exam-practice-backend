@@ -1,0 +1,203 @@
+const express = require("express");
+const { verifyUserToken } = require("../middleware/authMiddleware");
+const { getResultsVersion } = require("../utils/resultsVersion");
+
+// Rules for what counts as a "perfect" on the leaderboard.
+const MIN_QUESTIONS = 5; // tests shorter than this never count
+const MIN_RANDOM_QUESTIONS = 20; // random tests must be at least this long
+const TOP_ROWS = 50; // rows shown to everyone
+const CACHE_MS = 60 * 1000;
+
+function periodStart(period, now) {
+  if (period === "month") {
+    return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  }
+  return null; // all time
+}
+
+// One key per thing that can be "perfected". Retakes of the same key don't add.
+function perfectKey(result) {
+  const total = Number(result.total);
+  // Only tests the server marked: new test sessions, or older results saved with their answers
+  // (those were re-marked on the server too). Older phone-scored results can't be trusted.
+  if (!result.sessionId && !result.legacyVerified) return null;
+  if (!(total >= MIN_QUESTIONS) || Number(result.score) !== total) return null;
+
+  const created = new Date(result.createdAt || result.submittedAt || 0);
+  if (result.mode === "topic" && result.topicId) return `t:${result.topicId}`;
+  if (result.mode === "subject") return `s:${result.subjectId}`;
+  if (result.mode === "random") {
+    if (total < MIN_RANDOM_QUESTIONS) return null;
+    return `r:${result.subjectId}:${created.toISOString().slice(0, 10)}`;
+  }
+  return null;
+}
+
+// Why one of my perfect results did or didn't count, in plain words.
+function explainPerfect(result, countedKeys, since) {
+  const total = Number(result.total);
+  const at = new Date(result.createdAt || result.submittedAt || 0);
+  const base = { at, total, mode: result.mode };
+  if (since && at < since) return { ...base, counted: false, reason: "It was before this month. Switch to All time to see it." };
+  if (["retry", "mistakes", "review"].includes(result.mode))
+    return { ...base, counted: false, reason: "Practising missed questions doesn't count towards the leaderboard." };
+  if (!result.sessionId && !result.legacyVerified)
+    return { ...base, counted: false, reason: "It was taken before the update and scored on the phone, so it can't be checked." };
+  if (total < MIN_QUESTIONS) return { ...base, counted: false, reason: `Tests need at least ${MIN_QUESTIONS} questions to count.` };
+  if (result.mode === "random" && total < MIN_RANDOM_QUESTIONS)
+    return { ...base, counted: false, reason: `Random tests need at least ${MIN_RANDOM_QUESTIONS} questions to count.` };
+  const key = perfectKey(result);
+  if (!key) return { ...base, counted: false, reason: "This kind of test doesn't count towards the leaderboard." };
+  const first = countedKeys.get(key);
+  if (first !== undefined && first < at.getTime())
+    return {
+      ...base,
+      counted: false,
+      reason: result.mode === "random"
+        ? "You already have a perfect random test in this subject today. It counts once per day."
+        : "You already had a perfect score on this test. Each topic counts once.",
+    };
+  return { ...base, counted: true, reason: null };
+}
+
+// Returns ranking rows sorted best first: [{ userId, perfects, reachedAt }]
+function rankResults(results) {
+  const byUser = new Map();
+
+  for (const result of results) {
+    const key = perfectKey(result);
+    if (!key) continue;
+    const userId = String(result.userId);
+    const at = new Date(result.createdAt || result.submittedAt || 0).getTime();
+    if (!byUser.has(userId)) byUser.set(userId, new Map());
+    const keys = byUser.get(userId);
+    if (!keys.has(key) || at < keys.get(key)) keys.set(key, at);
+  }
+
+  const rows = [...byUser.entries()].map(([userId, keys]) => ({
+    userId,
+    perfects: keys.size,
+    // When the student reached their current count; earlier wins ties.
+    reachedAt: Math.max(...keys.values()),
+  }));
+
+  rows.sort(
+    (a, b) =>
+      b.perfects - a.perfects ||
+      a.reachedAt - b.reachedAt ||
+      a.userId.localeCompare(b.userId),
+  );
+  return rows.map((row, index) => ({ ...row, rank: index + 1 }));
+}
+
+function createLeaderboardRouter({ User, Course, TestResult, now = () => new Date() }) {
+  const router = express.Router();
+  const cache = new Map();
+
+  router.use(verifyUserToken);
+
+  router.get("/me", async (req, res) => {
+    try {
+      const period = req.query.period === "month" ? "month" : "all";
+      const me = await User.findById(req.userId);
+      if (!me) return res.status(404).json({ message: "User not found" });
+
+      const courseId = String(me.courseId);
+      const level = me.level;
+      const cacheKey = `${courseId}:${level}:${period}`;
+      const current = now();
+      let cached = cache.get(cacheKey);
+
+      if (!cached || current.getTime() - cached.at > CACHE_MS || cached.version !== getResultsVersion()) {
+        const classmates = await User.find({ courseId: me.courseId, level }).select("_id").lean();
+        const ids = classmates.map((u) => u._id);
+        const since = periodStart(period, current);
+
+        const base = {
+          userId: { $in: ids },
+          total: { $gte: MIN_QUESTIONS },
+          $expr: { $eq: ["$score", "$total"] },
+        };
+        if (since) base.createdAt = { $gte: since };
+        const fields = "userId subjectId topicId mode score total sessionId createdAt submittedAt";
+
+        const [sessionResults, legacyResults] = await Promise.all([
+          TestResult.find({ ...base, sessionId: { $ne: null } }).select(fields).lean(),
+          TestResult.find({ ...base, sessionId: null, "answers.0": { $exists: true } }).select(fields).lean(),
+        ]);
+        const results = [
+          ...sessionResults,
+          ...legacyResults.map((r) => ({ ...r, legacyVerified: true })),
+        ];
+
+        cached = { at: current.getTime(), version: getResultsVersion(), rows: rankResults(results), classSize: ids.length, results };
+        cache.set(cacheKey, cached);
+      }
+
+      const myId = String(req.userId);
+      const myRow = cached.rows.find((row) => row.userId === myId) || null;
+
+      // Privacy: no names or ids for anyone; only position and count.
+      const toPublic = (row) => ({ rank: row.rank, perfects: row.perfects, isMe: row.userId === myId });
+      const rows = cached.rows.slice(0, TOP_ROWS).map(toPublic);
+      if (myRow && myRow.rank > TOP_ROWS) rows.push(toPublic(myRow));
+
+      // My most recent perfect score (any test), and whether it counted.
+      let lastPerfect = null;
+      try {
+        const latest = await TestResult.findOne({ userId: req.userId, total: { $gte: 1 }, $expr: { $eq: ["$score", "$total"] } })
+          .sort({ createdAt: -1 })
+          .select("+answers userId subjectId topicId mode score total sessionId createdAt submittedAt")
+          .lean();
+        if (latest) {
+          const myKeys = new Map();
+          for (const r of cached.results.filter((x) => String(x.userId) === myId)) {
+            const key = perfectKey(r);
+            const t = new Date(r.createdAt || r.submittedAt || 0).getTime();
+            if (key && (!myKeys.has(key) || t < myKeys.get(key))) myKeys.set(key, t);
+          }
+          const legacyVerified = !latest.sessionId && Array.isArray(latest.answers) && latest.answers.length > 0;
+          const { answers: _answers, ...rest } = latest;
+          lastPerfect = explainPerfect({ ...rest, legacyVerified }, myKeys, periodStart(period, current));
+        }
+      } catch (error) {
+        console.error("Leaderboard explanation failed:", error);
+      }
+
+      let courseName = null;
+      if (Course) {
+        const course = await Course.findById(me.courseId);
+        courseName = course?.name || null;
+      }
+
+      return res.json({
+        period,
+        course: courseName,
+        level,
+        classSize: cached.classSize,
+        rankedCount: cached.rows.length,
+        me: { rank: myRow ? myRow.rank : null, perfects: myRow ? myRow.perfects : 0, lastPerfect },
+        rows,
+        rules: {
+          minQuestions: MIN_QUESTIONS,
+          minRandomQuestions: MIN_RANDOM_QUESTIONS,
+        },
+      });
+    } catch (error) {
+      console.error("Leaderboard error:", error);
+      return res.status(500).json({ message: "Couldn't load the leaderboard" });
+    }
+  });
+
+  return router;
+}
+
+function createDefaultLeaderboardRouter() {
+  return createLeaderboardRouter({
+    User: require("../models/User"),
+    Course: require("../models/Course"),
+    TestResult: require("../models/TestResult"),
+  });
+}
+
+module.exports = { createLeaderboardRouter, createDefaultLeaderboardRouter, rankResults, perfectKey, explainPerfect };

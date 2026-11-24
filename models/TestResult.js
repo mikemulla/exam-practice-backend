@@ -38,10 +38,11 @@ const testResultSchema = new mongoose.Schema(
     },
     mode: {
       type: String,
-      enum: ["subject", "topic", "random"],
+      enum: ["subject", "topic", "random", "retry", "mistakes", "review"],
       default: "subject",
     },
     submissionId: { type: String },
+    sessionId: { type: mongoose.Schema.Types.ObjectId, ref: "TestSession", default: null },
     submittedAt: { type: Date },
     answers: {
       type: [new mongoose.Schema({

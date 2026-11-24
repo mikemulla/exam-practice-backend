@@ -1,0 +1,563 @@
+const express = require("express");
+const crypto = require("crypto");
+const { verifyUserToken } = require("../middleware/authMiddleware");
+const { bumpResultsVersion } = require("../utils/resultsVersion");
+const { computeMistakeBank } = require("../utils/mistakeBank");
+const { computeSchedule, DAY } = require("../utils/spacedReview");
+
+const MAX_RANDOM_QUESTIONS = 200;
+const DEFAULT_DURATION_SECONDS = 300;
+const TIME_GRACE_SECONDS = 120; // allowance for slow networks when capping timeTaken
+const SESSION_LIFETIME_MS = 24 * 60 * 60 * 1000;
+const MAX_ANSWERS = 2000;
+const MAX_MISTAKE_QUESTIONS = 100;
+const RESUME_AFTER_TIMEOUT_MS = 6 * 60 * 60 * 1000; // offer to submit timed-out tests for 6 hours
+const NO_COUNT_MODES = ["retry", "mistakes", "review"]; // practice that never counts for the leaderboard
+
+const isObjectId = (value) =>
+  typeof value === "string" && /^[a-fA-F0-9]{24}$/.test(value);
+
+function httpError(status, message) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+}
+
+function shuffle(list, random = crypto.randomInt) {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const j = random(i + 1);
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+// What the browser may see before the test is graded: no answers, no explanations.
+// Options were shuffled once when the test started, so a resumed test looks the same.
+function publicQuestion(q) {
+  return {
+    _id: String(q.questionId),
+    questionText: q.questionText,
+    options: [...(q.options || [])],
+    hasImage: Boolean(q.hasImage),
+  };
+}
+
+function validateAnswers(session, answers) {
+  if (!Array.isArray(answers) || answers.length > MAX_ANSWERS) {
+    throw httpError(400, "Submit your answers as a list.");
+  }
+  const byId = new Map(session.questions.map((q) => [String(q.questionId), q]));
+  const selected = new Map();
+  for (const entry of answers) {
+    const id = entry?.questionId;
+    if (!isObjectId(id) || !byId.has(id)) {
+      throw httpError(400, "An answer was submitted for a question that is not in this test.");
+    }
+    if (selected.has(id)) {
+      throw httpError(400, "The same question was answered more than once.");
+    }
+    const answer = entry.selectedAnswer ?? null;
+    if (answer !== null && (typeof answer !== "string" || !byId.get(id).options.includes(answer))) {
+      throw httpError(400, "A submitted answer is not one of the question's options.");
+    }
+    selected.set(id, answer);
+  }
+  return selected;
+}
+
+function gradeSession(session, answers) {
+  const selected = validateAnswers(session, answers);
+  const graded = session.questions.map((q) => {
+    const selectedAnswer = selected.get(String(q.questionId)) ?? null;
+    return {
+      questionId: q.questionId,
+      questionText: q.questionText,
+      options: [...(q.options || [])],
+      correctAnswer: q.correctAnswer,
+      explanation: q.explanation,
+      selectedAnswer,
+      hasImage: Boolean(q.hasImage),
+    };
+  });
+  const score = graded.filter((q) => q.selectedAnswer !== null && q.selectedAnswer === q.correctAnswer).length;
+  return { graded, score, total: graded.length };
+}
+
+function reviewPayload(graded) {
+  return graded.map((q) => ({
+    questionId: String(q.questionId),
+    correctAnswer: q.correctAnswer,
+    explanation: q.explanation,
+    selectedAnswer: q.selectedAnswer,
+    isCorrect: q.selectedAnswer !== null && q.selectedAnswer === q.correctAnswer,
+  }));
+}
+
+function createTestRouter(deps) {
+  const {
+    User, Subject, Topic, Question, TestSession, TestResult, unlockBadges,
+    now = () => new Date(),
+    random = crypto.randomInt,
+  } = deps;
+  const router = express.Router();
+  router.use(verifyUserToken);
+
+  async function loadAnswerHistory(userId, subjectId) {
+    const query = { userId, "answers.0": { $exists: true } };
+    if (subjectId) query.subjectId = subjectId;
+    return TestResult.find(query)
+      .select("+answers subjectId topicId createdAt")
+      .sort({ createdAt: -1 })
+      .limit(500)
+      .lean();
+  }
+  const loadMistakeBank = async (userId, subjectId) => computeMistakeBank(await loadAnswerHistory(userId, subjectId));
+
+  // End of "today" in the student's own time zone (tz = minutes from Date.getTimezoneOffset()).
+  const endOfToday = (at, tz) => {
+    const offset = Number.isFinite(tz) && Math.abs(tz) <= 840 ? tz : 0;
+    const local = at.getTime() - offset * 60000;
+    return Math.floor(local / DAY) * DAY + DAY + offset * 60000;
+  };
+
+  const remainingSeconds = (session, at) =>
+    Math.round((new Date(session.startedAt).getTime() + session.duration * 1000 - at.getTime()) / 1000);
+
+  // Start a test: pick the questions on the server and remember them.
+  router.post("/start", async (req, res) => {
+    try {
+      const { subjectId, topicId, retryOf } = req.body || {};
+      const requestedMode = req.body?.mode;
+      const user = await User.findById(req.userId);
+      if (!user) throw httpError(404, "User not found");
+
+      let subject;
+      let topic = null;
+      let retryIds = null;
+      if (retryOf !== undefined) {
+        // Retry only the questions this student got wrong in one of their own results.
+        if (!isObjectId(retryOf)) throw httpError(400, "Invalid result");
+        const previous = await TestResult.findOne({ _id: retryOf, userId: req.userId }).select("+answers subjectId topicId");
+        if (!previous) throw httpError(404, "That result was not found");
+        if (!previous.answers?.length) throw httpError(400, "Retrying missed questions isn't available for this older test.");
+        retryIds = (previous.answers || [])
+          .filter((a) => a.selectedAnswer === null || a.selectedAnswer !== a.correctAnswer)
+          .map((a) => String(a.questionId));
+        if (retryIds.length === 0) throw httpError(400, "You got every question right in that test. Nothing to retry!");
+        subject = await Subject.findById(previous.subjectId);
+        if (previous.topicId) topic = await Topic.findById(previous.topicId);
+      } else if (requestedMode === "review") {
+        if (!isObjectId(subjectId)) throw httpError(400, "Invalid subject ID");
+        subject = await Subject.findById(subjectId);
+        const due = subject
+          ? computeSchedule(await loadAnswerHistory(req.userId, subjectId)).filter((q) => q.dueAt <= endOfToday(now(), parseInt(req.body?.tz, 10)))
+          : [];
+        retryIds = due.map((q) => q.questionId);
+        if (subject && retryIds.length === 0) throw httpError(400, "Nothing is due for review in this subject today. Come back tomorrow!");
+      } else if (requestedMode === "mistakes") {
+        if (!isObjectId(subjectId)) throw httpError(400, "Invalid subject ID");
+        subject = await Subject.findById(subjectId);
+        const bank = subject ? await loadMistakeBank(req.userId, subjectId) : [];
+        retryIds = bank.map((q) => q.questionId);
+        if (subject && retryIds.length === 0) throw httpError(400, "No mistakes to practise in this subject. Nice work!");
+      } else if (topicId) {
+        if (!isObjectId(topicId)) throw httpError(400, "Invalid topic ID");
+        topic = await Topic.findById(topicId);
+        if (!topic) throw httpError(404, "Topic not found");
+        subject = await Subject.findById(topic.subjectId);
+      } else {
+        if (!isObjectId(subjectId)) throw httpError(400, "Invalid subject ID");
+        subject = await Subject.findById(subjectId);
+      }
+      if (!subject) throw httpError(404, "Subject not found");
+      const allowed =
+        String(subject.courseId) === String(user.courseId) &&
+        Number(subject.level) === Number(user.level);
+      if (!allowed) throw httpError(403, "You are not allowed to take this test");
+
+      const mode = requestedMode === "review" ? "review" : requestedMode === "mistakes" ? "mistakes" : retryIds ? "retry" : topic ? "topic" : requestedMode === "random" ? "random" : "subject";
+      const query = retryIds
+        ? { _id: { $in: retryIds }, subjectId: subject._id }
+        : topic ? { topicId: topic._id } : { subjectId: subject._id };
+      const docs = await Question.find(query)
+        .select("questionText options correctAnswer explanation imageSize imageContentType")
+        .lean();
+      const unique = Array.from(new Map(docs.map((q) => [String(q._id), q])).values());
+      if (unique.length === 0) throw httpError(404, "There are no questions in this test yet.");
+
+      let chosen = shuffle(unique, random);
+      if (mode === "random") {
+        const limit = Math.min(Math.max(parseInt(req.body?.limit, 10) || 20, 1), MAX_RANDOM_QUESTIONS);
+        chosen = chosen.slice(0, limit);
+      }
+      if (mode === "mistakes" || mode === "review") {
+        const limit = Math.min(Math.max(parseInt(req.body?.limit, 10) || 30, 1), MAX_MISTAKE_QUESTIONS);
+        chosen = chosen.slice(0, limit);
+      }
+
+      const startedAt = now();
+      const session = await TestSession.create({
+        userId: req.userId,
+        subjectId: subject._id,
+        topicId: topic ? topic._id : null,
+        mode,
+        duration: Number(subject.duration) > 0 ? Number(subject.duration) : DEFAULT_DURATION_SECONDS,
+        startedAt,
+        expiresAt: new Date(startedAt.getTime() + SESSION_LIFETIME_MS),
+        questions: chosen.map((q) => ({
+          questionId: q._id,
+          questionText: q.questionText,
+          options: shuffle(q.options || [], random),
+          correctAnswer: q.correctAnswer,
+          explanation: q.explanation,
+          hasImage: Boolean(q.imageSize || q.imageContentType),
+        })),
+      });
+
+      res.status(201).json({
+        sessionId: String(session._id),
+        mode,
+        subjectId: String(subject._id),
+        topicId: topic ? String(topic._id) : null,
+        duration: session.duration,
+        remaining: session.duration,
+        questions: session.questions.map((q) => publicQuestion(q)),
+      });
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ message: error.message });
+      console.error("Start test error:", error);
+      res.status(500).json({ message: "Failed to start the test" });
+    }
+  });
+
+  // My latest unfinished test, if any (for "Resume" on the dashboard).
+  router.get("/active", async (req, res) => {
+    try {
+      const at = now();
+      const session = await TestSession.findOne(
+        {
+          userId: req.userId,
+          submittedAt: null,
+          startedAt: { $gte: new Date(at.getTime() - 24 * 60 * 60 * 1000) },
+          // Only tests with at least one saved answer (opening a test and leaving isn't "unfinished").
+          "progress.answers.0": { $exists: true },
+        },
+        null,
+        { sort: { startedAt: -1 } },
+      );
+      if (!session) return res.json({ active: null });
+      const remaining = remainingSeconds(session, at);
+      const answered = (session.progress?.answers || []).filter((a) => a.selectedAnswer != null).length;
+      const timedOutFor = -remaining * 1000;
+      if (answered === 0 || (remaining <= 0 && timedOutFor > RESUME_AFTER_TIMEOUT_MS)) return res.json({ active: null });
+      const [subject, topic] = await Promise.all([
+        Subject.findById(session.subjectId),
+        session.topicId ? Topic.findById(session.topicId) : null,
+      ]);
+      res.json({
+        active: {
+          sessionId: String(session._id),
+          mode: session.mode,
+          subjectId: String(session.subjectId),
+          topicId: session.topicId ? String(session.topicId) : null,
+          subjectName: subject?.name || "",
+          topicName: topic?.name || "",
+          total: session.questions.length,
+          answered,
+          remaining: Math.max(0, remaining),
+          startedAt: session.startedAt,
+        },
+      });
+    } catch (error) {
+      console.error("Active test error:", error);
+      res.status(500).json({ message: "Couldn't check for an unfinished test" });
+    }
+  });
+
+  // Spaced review: what's due today, and what's coming up this week.
+  router.get("/review", async (req, res) => {
+    try {
+      const user = await User.findById(req.userId);
+      if (!user) throw httpError(404, "User not found");
+      const at = now();
+      const tz = parseInt(req.query.tz, 10);
+      const schedule = computeSchedule(await loadAnswerHistory(req.userId, null));
+      const subjectIds = [...new Set(schedule.map((q) => q.subjectId))];
+      const subjects = subjectIds.length ? await Subject.find({ _id: { $in: subjectIds } }).select("name courseId level").lean() : [];
+      const allowed = new Map(
+        subjects
+          .filter((s) => String(s.courseId) === String(user.courseId) && Number(s.level) === Number(user.level))
+          .map((s) => [String(s._id), s.name]),
+      );
+      const items = schedule.filter((q) => allowed.has(q.subjectId));
+      const todayEnd = endOfToday(at, Number.isFinite(tz) ? tz : 0);
+      const due = items.filter((q) => q.dueAt <= todayEnd);
+      const bySubject = new Map();
+      for (const q of due) bySubject.set(q.subjectId, (bySubject.get(q.subjectId) || 0) + 1);
+      // Next 7 days (day 0 = today, including anything overdue).
+      const week = Array.from({ length: 7 }, (_, i) => ({ day: i, count: 0 }));
+      for (const q of items) {
+        const d = q.dueAt <= todayEnd ? 0 : Math.ceil((q.dueAt - todayEnd) / DAY);
+        if (d < 7) week[d].count += 1;
+      }
+      res.json({
+        dueToday: due.length,
+        inSchedule: items.length,
+        subjects: [...bySubject.entries()].map(([subjectId, count]) => ({ subjectId, name: allowed.get(subjectId), count })).sort((a, b) => b.count - a.count),
+        week,
+        nextDueAt: items.find((q) => q.dueAt > todayEnd)?.dueAt || null,
+      });
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ message: error.message });
+      console.error("Review schedule error:", error);
+      res.status(500).json({ message: "Couldn't load your review" });
+    }
+  });
+
+  // My mistake bank (questions whose latest attempt was wrong).
+  router.get("/mistakes", async (req, res) => {
+    try {
+      const subjectFilter = req.query.subjectId;
+      if (subjectFilter && !isObjectId(subjectFilter)) throw httpError(400, "Invalid subject ID");
+      const user = await User.findById(req.userId);
+      if (!user) throw httpError(404, "User not found");
+      const bank = await loadMistakeBank(req.userId, subjectFilter || null);
+
+      const subjectIds = [...new Set(bank.map((q) => q.subjectId))];
+      const topicIds = [...new Set(bank.map((q) => q.topicId).filter(Boolean))];
+      const [subjects, topics] = await Promise.all([
+        subjectIds.length ? Subject.find({ _id: { $in: subjectIds } }).select("name courseId level").lean() : [],
+        topicIds.length ? Topic.find({ _id: { $in: topicIds } }).select("name").lean() : [],
+      ]);
+      // Only subjects the student still has access to.
+      const allowed = new Map(
+        subjects
+          .filter((s) => String(s.courseId) === String(user.courseId) && Number(s.level) === Number(user.level))
+          .map((s) => [String(s._id), s.name]),
+      );
+      const topicName = new Map(topics.map((t) => [String(t._id), t.name]));
+      const items = bank
+        .filter((q) => allowed.has(q.subjectId))
+        .map((q) => ({ ...q, subjectName: allowed.get(q.subjectId), topicName: q.topicId ? topicName.get(q.topicId) || "" : "" }));
+      const counts = new Map();
+      for (const q of items) counts.set(q.subjectId, (counts.get(q.subjectId) || 0) + 1);
+      res.json({
+        total: items.length,
+        subjects: [...counts.entries()].map(([subjectId, count]) => ({ subjectId, name: allowed.get(subjectId), count })).sort((a, b) => b.count - a.count),
+        items,
+      });
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ message: error.message });
+      console.error("Mistake bank error:", error);
+      res.status(500).json({ message: "Couldn't load your mistakes" });
+    }
+  });
+
+  // Reopen an unfinished test exactly as it was.
+  router.get("/:sessionId", async (req, res) => {
+    try {
+      const { sessionId } = req.params;
+      if (!isObjectId(sessionId)) throw httpError(400, "Invalid test session");
+      const session = await TestSession.findOne({ _id: sessionId, userId: req.userId });
+      if (!session) throw httpError(404, "This test has expired. Please start it again.");
+      if (session.submittedAt) throw httpError(409, "This test has already been submitted.");
+      res.json({
+        sessionId: String(session._id),
+        mode: session.mode,
+        subjectId: String(session.subjectId),
+        topicId: session.topicId ? String(session.topicId) : null,
+        duration: session.duration,
+        remaining: remainingSeconds(session, now()),
+        questions: session.questions.map((q) => publicQuestion(q)),
+        progress: {
+          answers: (session.progress?.answers || []).map((a) => ({ questionId: String(a.questionId), selectedAnswer: a.selectedAnswer ?? null })),
+          flagged: (session.progress?.flagged || []).map(String),
+          index: Number(session.progress?.index || 0),
+        },
+      });
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ message: error.message });
+      console.error("Resume test error:", error);
+      res.status(500).json({ message: "Couldn't reopen the test" });
+    }
+  });
+
+  // Save answers as the student goes (never marks anything).
+  router.put("/:sessionId/progress", async (req, res) => {
+    try {
+      const { sessionId } = req.params;
+      if (!isObjectId(sessionId)) throw httpError(400, "Invalid test session");
+      const session = await TestSession.findOne({ _id: sessionId, userId: req.userId });
+      if (!session) throw httpError(404, "This test has expired.");
+      if (session.submittedAt) throw httpError(409, "This test has already been submitted.");
+      const selected = validateAnswers(session, req.body?.answers ?? []);
+      const inSession = new Set(session.questions.map((q) => String(q.questionId)));
+      const flagged = (Array.isArray(req.body?.flagged) ? req.body.flagged : []).filter((id) => isObjectId(id) && inSession.has(id));
+      const index = Math.min(Math.max(parseInt(req.body?.index, 10) || 0, 0), Math.max(session.questions.length - 1, 0));
+      await TestSession.updateOne(
+        { _id: sessionId, userId: req.userId, submittedAt: null },
+        {
+          $set: {
+            progress: {
+              answers: [...selected.entries()].filter(([, v]) => v != null).map(([questionId, selectedAnswer]) => ({ questionId, selectedAnswer })),
+              flagged: [...new Set(flagged)],
+              index,
+              savedAt: now(),
+            },
+          },
+        },
+      );
+      res.json({ ok: true });
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ message: error.message });
+      console.error("Save progress error:", error);
+      res.status(500).json({ message: "Couldn't save your progress" });
+    }
+  });
+
+  // Throw away an unfinished test (no result is saved).
+  router.post("/:sessionId/discard", async (req, res) => {
+    try {
+      const { sessionId } = req.params;
+      if (!isObjectId(sessionId)) throw httpError(400, "Invalid test session");
+      await TestSession.updateOne(
+        { _id: sessionId, userId: req.userId, submittedAt: null },
+        { $set: { submittedAt: now(), stopped: true } },
+      );
+      res.json({ ok: true });
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ message: error.message });
+      console.error("Discard test error:", error);
+      res.status(500).json({ message: "Couldn't discard the test" });
+    }
+  });
+
+  // Submit answers once. The server marks them; the browser's opinion of the score is never used.
+  router.post("/:sessionId/submit", async (req, res) => {
+    try {
+      const { sessionId } = req.params;
+      if (!isObjectId(sessionId)) throw httpError(400, "Invalid test session");
+      const stopped = req.body?.stopped === true;
+
+      const session = await TestSession.findOne({ _id: sessionId, userId: req.userId });
+      if (!session) throw httpError(404, "This test session was not found or has expired. Please start the test again.");
+
+      const { graded, score, total } = gradeSession(session, req.body?.answers ?? []);
+
+      // Already submitted (double click, network retry): return the original outcome.
+      if (session.submittedAt) {
+        return res.json({
+          alreadySubmitted: true,
+          score: session.score ?? score,
+          total,
+          timeTaken: session.timeTaken,
+          stopped: session.stopped,
+          resultId: session.resultId ? String(session.resultId) : null,
+          submittedAt: session.submittedAt,
+          unlockedBadges: [],
+          review: reviewPayload(graded),
+        });
+      }
+
+      const submittedAt = now();
+      const elapsed = Math.round((submittedAt - new Date(session.startedAt)) / 1000);
+      const timeTaken = Math.max(0, Math.min(elapsed, session.duration + TIME_GRACE_SECONDS));
+
+      // Claim the session atomically so two simultaneous submits can't both save a result.
+      const claimed = await TestSession.findOneAndUpdate(
+        { _id: sessionId, userId: req.userId, submittedAt: null },
+        { $set: { submittedAt, stopped, score, timeTaken } },
+        { new: true },
+      );
+      if (!claimed) {
+        const latest = await TestSession.findOne({ _id: sessionId, userId: req.userId });
+        return res.json({
+          alreadySubmitted: true,
+          score: latest?.score ?? score,
+          total,
+          timeTaken: latest?.timeTaken ?? timeTaken,
+          stopped: Boolean(latest?.stopped),
+          resultId: latest?.resultId ? String(latest.resultId) : null,
+          submittedAt: latest?.submittedAt || submittedAt,
+          unlockedBadges: [],
+          review: reviewPayload(graded),
+        });
+      }
+
+      let resultId = null;
+      let unlockedBadges = [];
+      let previous = null;
+      if (!stopped && !NO_COUNT_MODES.includes(session.mode) && typeof TestResult.findOne === "function") {
+        // The student's previous attempt at the same test, for "+N points on your last try".
+        try {
+          const last = await TestResult.findOne({
+            userId: req.userId,
+            subjectId: session.subjectId,
+            topicId: session.topicId || null,
+            mode: session.mode,
+          }).sort({ createdAt: -1 }).select("score total createdAt");
+          if (last) previous = { score: last.score, total: last.total, at: last.createdAt };
+        } catch (error) {
+          console.error("Previous attempt lookup failed:", error);
+        }
+      }
+      if (!stopped) {
+        try {
+          const result = await TestResult.create({
+            userId: req.userId,
+            subjectId: session.subjectId,
+            topicId: session.topicId || null,
+            score,
+            total,
+            timeTaken,
+            mode: session.mode,
+            sessionId: session._id,
+            submittedAt,
+            answers: graded,
+          });
+          resultId = String(result._id);
+          bumpResultsVersion();
+          await TestSession.updateOne({ _id: sessionId }, { $set: { resultId: result._id } });
+          unlockedBadges = await unlockBadges({ userId: req.userId, score, total, mode: session.mode });
+        } catch (error) {
+          // Release the claim so the student can retry saving.
+          await TestSession.updateOne({ _id: sessionId, resultId: null }, { $set: { submittedAt: null } });
+          throw error;
+        }
+      }
+
+      res.status(stopped ? 200 : 201).json({
+        score,
+        total,
+        timeTaken,
+        stopped,
+        resultId,
+        submittedAt,
+        unlockedBadges,
+        previous,
+        review: reviewPayload(graded),
+      });
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ message: error.message });
+      console.error("Submit test error:", error);
+      res.status(500).json({ message: "Failed to submit the test" });
+    }
+  });
+
+  return router;
+}
+
+function createDefaultTestRouter() {
+  return createTestRouter({
+    User: require("../models/User"),
+    Subject: require("../models/Subject"),
+    Topic: require("../models/Topic"),
+    Question: require("../models/Question"),
+    TestSession: require("../models/TestSession"),
+    TestResult: require("../models/TestResult"),
+    unlockBadges: require("../utils/badges").unlockBadges,
+  });
+}
+
+module.exports = { createTestRouter, createDefaultTestRouter, gradeSession };
