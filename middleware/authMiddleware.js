@@ -1,5 +1,12 @@
 const jwt = require("jsonwebtoken");
 
+// Optional hook (set in server.js) that records student activity and
+// rejects logins an admin has revoked. Returns true/false or a Promise of it.
+let userActivityHook = null;
+function setUserActivityHook(fn) {
+  userActivityHook = typeof fn === "function" ? fn : null;
+}
+
 function getBearerToken(req) {
   const authHeader = req.headers.authorization;
 
@@ -49,10 +56,22 @@ function verifyUserToken(req, res, next) {
     }
 
     req.userId = decoded.userId;
-    next();
   } catch (error) {
     return res.status(401).json({ message: "Invalid or expired token" });
   }
+
+  if (!userActivityHook) return next();
+  const revoked = () => res.status(401).json({ message: "You were signed out. Please log in again." });
+  let verdict;
+  try {
+    verdict = userActivityHook(req, jwt.decode(token));
+  } catch {
+    return next();
+  }
+  if (verdict && typeof verdict.then === "function") {
+    return verdict.then((ok) => (ok === false ? revoked() : next()), () => next());
+  }
+  return verdict === false ? revoked() : next();
 }
 
-module.exports = { verifyAdminToken, verifyUserToken };
+module.exports = { verifyAdminToken, verifyUserToken, setUserActivityHook };

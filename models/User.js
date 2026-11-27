@@ -38,6 +38,18 @@ const userSchema = new mongoose.Schema(
     // Logins issued before this time can't be renewed (set when the password is reset).
     passwordChangedAt: { type: Date, default: null },
     lastDigestAt: { type: Date, default: null },
+    // Activity tracking for the admin "who's online" views.
+    lastSeenAt: { type: Date, default: null, index: true },
+    lastSeenEstimated: { type: Boolean, default: false }, // filled in from an old test, before tracking began
+    lastArea: { type: String, default: null }, // test | review | tutor | leaderboard | results | app
+    lastDevice: { type: String, default: null }, // phone | tablet | computer
+    lastInstalled: { type: Boolean, default: false }, // opened from the home-screen app
+    lastLoginAt: { type: Date, default: null },
+    loginCount: { type: Number, default: 0 },
+    // Logins issued before this time stop working ("log out of all devices").
+    sessionsRevokedAt: { type: Date, default: null },
+    // Last personal check-in / reminder email an admin sent.
+    lastCheckInAt: { type: Date, default: null },
     resetPasswordToken: {
       type: String,
       default: null,

@@ -25,6 +25,22 @@ const {
 } = require("../middleware/validators");
 
 const router = express.Router();
+const UserLogin = require("../models/UserLogin");
+const { deviceFrom } = require("../utils/activity");
+
+// Remember each sign-in for the admin Students page. Never blocks the login.
+async function recordLogin(userId, req) {
+  try {
+    const now = new Date();
+    const device = deviceFrom(req.headers["user-agent"]);
+    await Promise.all([
+      User.updateOne({ _id: userId }, { $set: { lastLoginAt: now, lastSeenAt: now, lastSeenEstimated: false, ...(device ? { lastDevice: device } : {}) }, $inc: { loginCount: 1 } }),
+      UserLogin.create({ userId, at: now, device }),
+    ]);
+  } catch (error) {
+    console.error("Could not record login:", error.message);
+  }
+}
 
 const FALLBACK_DUMMY_HASH =
   "$2a$12$Cj6UzMDM.H6dfI/f/IKcFei6dn9BpqyF3u6SX0plfDx2bUp7sXcXK";
@@ -161,6 +177,8 @@ router.post("/signup", authLimiter, signupValidation, async (req, res) => {
       { expiresIn: "7d" },
     );
 
+    await recordLogin(user._id, req);
+
     res.status(201).json({
       message: "Signup successful",
       token,
@@ -183,12 +201,6 @@ router.post("/login", authLimiter, loginValidation, async (req, res) => {
     const { email, password } = req.body;
 
     const user = await User.findOne({ email }).populate("courseId", "name");
-    console.log("LOGIN DEBUG:", {
-      email,
-      userFound: !!user,
-      storedPasswordStartsWith: user?.password?.slice(0, 7),
-      storedPasswordLength: user?.password?.length,
-    });
     if (!user) {
       await bcrypt.compare(
         password,
@@ -208,6 +220,8 @@ router.post("/login", authLimiter, loginValidation, async (req, res) => {
       process.env.JWT_SECRET,
       { expiresIn: "7d" },
     );
+
+    await recordLogin(user._id, req);
 
     res.json({
       message: "Login successful",

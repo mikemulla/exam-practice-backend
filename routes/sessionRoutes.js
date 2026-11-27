@@ -14,11 +14,12 @@ function createSessionRouter({ User }) {
     try {
       const raw = String(req.get("authorization") || "").replace(/^Bearer\s+/i, "");
       const issuedAt = (jwt.decode(raw)?.iat || 0) * 1000;
-      const user = await User.findById(req.userId).select("passwordChangedAt");
+      const user = await User.findById(req.userId).select("passwordChangedAt sessionsRevokedAt");
       if (!user) return res.status(401).json({ message: "Please log in again." });
       // A password reset ends every login made before it.
-      if (user.passwordChangedAt && issuedAt < new Date(user.passwordChangedAt).getTime() - 1000) {
-        return res.status(401).json({ message: "Your password was changed. Please log in again." });
+      const cutoffs = [user.passwordChangedAt, user.sessionsRevokedAt].filter(Boolean).map((d) => new Date(d).getTime() - 1000);
+      if (cutoffs.some((cutoff) => issuedAt < cutoff)) {
+        return res.status(401).json({ message: "You were signed out. Please log in again." });
       }
       const token = jwt.sign({ userId: String(user._id), role: "user" }, process.env.JWT_SECRET, { expiresIn: LOGIN_DAYS });
       res.json({ token });
@@ -41,6 +42,13 @@ function createSessionRouter({ User }) {
     }
     await User.updateOne({ _id: req.userId }, { $set: { onboardingVersion: version } });
     res.json({ version });
+  });
+
+  // The app tells us whether it was opened from the home-screen icon.
+  router.post("/ping", async (req, res) => {
+    const installed = req.body?.display === "standalone";
+    await User.updateOne({ _id: req.userId }, { $set: { lastInstalled: installed } });
+    res.json({ ok: true });
   });
 
   return router;

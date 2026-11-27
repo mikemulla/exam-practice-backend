@@ -246,6 +246,9 @@ const { createDefaultLeaderboardRouter } = require("./routes/leaderboardRoutes")
 const { createDefaultReportRouter } = require("./routes/reportRoutes");
 const { createDefaultDigestRouter } = require("./routes/digestRoutes");
 const { createSessionRouter } = require("./routes/sessionRoutes");
+const { createDefaultAdminRouter } = require("./routes/adminRoutes");
+const { createActivityHook, backfillLastSeen } = require("./utils/activity");
+const { setUserActivityHook } = require("./middleware/authMiddleware");
 const { isDigestWindow } = require("./utils/weeklyDigest");
 const notificationRoutes = require("./routes/notificationRoutes");
 const badgeRoutes = require("./routes/badgeRoutes");
@@ -279,6 +282,14 @@ app.use("/api/tests", createDefaultTestRouter());
 app.use("/api/leaderboard", createDefaultLeaderboardRouter());
 
 app.use("/api/reports", createDefaultReportRouter());
+
+// Remember when students were last active (for the admin Students page).
+const activityHook = createActivityHook({
+  User: require("./models/User"),
+  UserActivityDay: require("./models/UserActivityDay"),
+});
+if (process.env.NODE_ENV !== "test") setUserActivityHook(activityHook);
+app.use("/api/admin", createDefaultAdminRouter({ forgetSession: activityHook.forget }));
 
 app.use("/api/me", createSessionRouter({ User: require("./models/User") }));
 
@@ -390,6 +401,10 @@ mongoose
   })
   .then(() => {
     console.log("MongoDB connected");
+    // Students active before tracking began get a "last seen" from their latest test.
+    backfillLastSeen({ User: require("./models/User"), TestResult: require("./models/TestResult") })
+      .then((n) => n && console.log(`Filled in last-seen for ${n} students`))
+      .catch((error) => console.error("Last-seen backfill failed:", error.message));
   })
   .catch((error) => {
     console.error("MongoDB connection failed:", error);
