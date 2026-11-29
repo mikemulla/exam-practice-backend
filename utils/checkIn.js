@@ -3,7 +3,7 @@ const { unsubscribeToken } = require("./weeklyDigest");
 
 const DAY = 24 * 60 * 60 * 1000;
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const appUrl = () => (process.env.FRONTEND_URL || "https://bambo-app.vercel.app").replace(/\/+$/, "");
+const appUrl = () => (process.env.FRONTEND_URL || "https://www.bamboapp.me").replace(/\/+$/, "");
 
 // Several wordings per kind; the admin page picks one at random ("Another version").
 const TEMPLATES = {

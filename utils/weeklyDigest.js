@@ -10,7 +10,7 @@ const PRACTICE_MODES = ["retry", "mistakes", "review"];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pct = (s, t) => (t ? Math.round((s / t) * 100) : 0);
 const idOf = (ref) => (ref && typeof ref === "object" && ref._id ? ref._id : ref);
-const appUrl = () => (process.env.FRONTEND_URL || "https://bambo-app.vercel.app").replace(/\/+$/, "");
+const appUrl = () => (process.env.FRONTEND_URL || "https://www.bamboapp.me").replace(/\/+$/, "");
 
 function unsubscribeToken(userId) {
   return jwt.sign({ userId: String(userId), purpose: "digest-unsubscribe" }, process.env.JWT_SECRET, { expiresIn: "180d" });
