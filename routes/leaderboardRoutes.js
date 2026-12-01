@@ -34,10 +34,13 @@ function perfectKey(result) {
 }
 
 // Why one of my perfect results did or didn't count, in plain words.
-function explainPerfect(result, countedKeys, since) {
+function explainPerfect(result, countedKeys, since, classSubjects = null) {
   const total = Number(result.total);
   const at = new Date(result.createdAt || result.submittedAt || 0);
   const base = { at, total, mode: result.mode };
+  // The board only counts the class's own subjects, so revision of another year never counts.
+  if (classSubjects && result.subjectId && !classSubjects.has(String(result.subjectId)))
+    return { ...base, counted: false, reason: "That test was from another level. Only your own class's subjects count towards the leaderboard." };
   if (since && at < since) return { ...base, counted: false, reason: "It was before this month. Switch to All time to see it." };
   if (["retry", "mistakes", "review"].includes(result.mode))
     return { ...base, counted: false, reason: "Practising missed questions doesn't count towards the leaderboard." };
@@ -93,7 +96,8 @@ function rankResults(results) {
 /**
  * Rank one class (course + level). Only perfect scores on that level's own subjects count,
  * so revising earlier years or carrying results over after moving up a class doesn't help.
- * Returns { rows: [{ userId, perfects, reachedAt, rank }], classSize, results }.
+ * Returns { rows: [{ userId, perfects, reachedAt, rank }], classSize, results, subjectIds }.
+ * subjectIds is the set of subjects that count (null when no Subject model was given).
  */
 async function buildBoard({ User, TestResult, Subject, courseId, level, period, now }) {
   const classmates = await User.find({ courseId, level }).select("_id").lean();
@@ -105,9 +109,11 @@ async function buildBoard({ User, TestResult, Subject, courseId, level, period, 
     $expr: { $eq: ["$score", "$total"] },
   };
   if (since) base.createdAt = { $gte: since };
+  let subjectIds = null;
   if (Subject) {
     const subjects = await Subject.find({ courseId, level }).select("_id").lean();
     base.subjectId = { $in: subjects.map((x) => x._id) };
+    subjectIds = new Set(subjects.map((x) => String(x._id)));
   }
   const fields = "userId subjectId topicId mode score total sessionId createdAt submittedAt";
   const [sessionResults, legacyResults] = await Promise.all([
@@ -115,7 +121,7 @@ async function buildBoard({ User, TestResult, Subject, courseId, level, period, 
     TestResult.find({ ...base, sessionId: null, "answers.0": { $exists: true } }).select(fields).lean(),
   ]);
   const results = [...sessionResults, ...legacyResults.map((r) => ({ ...r, legacyVerified: true }))];
-  return { rows: rankResults(results), classSize: ids.length, results };
+  return { rows: rankResults(results), classSize: ids.length, results, subjectIds };
 }
 
 function createLeaderboardRouter({ User, Course, TestResult, Subject = null, now = () => new Date() }) {
@@ -166,7 +172,7 @@ function createLeaderboardRouter({ User, Course, TestResult, Subject = null, now
           }
           const legacyVerified = !latest.sessionId && Array.isArray(latest.answers) && latest.answers.length > 0;
           const { answers: _answers, ...rest } = latest;
-          lastPerfect = explainPerfect({ ...rest, legacyVerified }, myKeys, periodStart(period, current));
+          lastPerfect = explainPerfect({ ...rest, legacyVerified }, myKeys, periodStart(period, current), cached.subjectIds);
         }
       } catch (error) {
         console.error("Leaderboard explanation failed:", error);

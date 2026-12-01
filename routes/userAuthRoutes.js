@@ -6,6 +6,7 @@ const { sendEmail } = require("../utils/emailClient");
 const User = require("../models/User");
 const Course = require("../models/Course");
 const TestResult = require("../models/TestResult");
+const { bumpResultsVersion } = require("../utils/resultsVersion");
 const {
   verifyAdminToken,
   verifyUserToken,
@@ -146,6 +147,7 @@ router.post("/me/level", verifyUserToken, async (req, res) => {
       user.levelChangedAt = new Date();
     }
     await user.save();
+    bumpResultsVersion(); // both class leaderboards change size, so drop the cached copies
 
     const fresh = await User.findById(user._id)
       .populate("courseId", "name")
@@ -403,6 +405,7 @@ router.patch("/admin/bulk-update", verifyAdminToken, async (req, res) => {
         $set: updateData,
       },
     );
+    if (updateData.level || updateData.courseId) bumpResultsVersion();
 
     res.json({
       message: `${result.modifiedCount} users updated successfully`,

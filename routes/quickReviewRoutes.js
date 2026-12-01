@@ -4,6 +4,8 @@ const mongoose = require("mongoose");
 const QuickReview = require("../models/QuickReview");
 const Subject = require("../models/Subject");
 const Topic = require("../models/Topic");
+const User = require("../models/User");
+const { canAccessSubject } = require("../utils/levelAccess");
 const {
   verifyAdminToken,
   verifyUserToken,
@@ -101,6 +103,16 @@ router.get("/subject/:subjectId", verifyUserToken, async (req, res) => {
       return res.status(400).json({ message: "Invalid subject ID." });
     }
 
+    const [user, subject] = await Promise.all([
+      User.findById(req.userId).select("courseId level").lean(),
+      Subject.findById(subjectId).select("courseId level").lean(),
+    ]);
+    if (!user) return res.status(404).json({ message: "User not found." });
+    if (!subject) return res.status(404).json({ message: "Subject not found." });
+    if (!canAccessSubject(subject, user)) {
+      return res.status(403).json({ message: "You are not allowed to access this subject." });
+    }
+
     const reviews = await QuickReview.find({
       subjectId,
       isPublished: true,
@@ -139,6 +151,12 @@ router.get("/topic/:topicId", verifyUserToken, async (req, res) => {
 
     if (!review) {
       return res.status(404).json({ message: "Quick review not found." });
+    }
+
+    const user = await User.findById(req.userId).select("courseId level").lean();
+    if (!user) return res.status(404).json({ message: "User not found." });
+    if (!canAccessSubject(review.subjectId, user)) {
+      return res.status(403).json({ message: "You are not allowed to access this quick review." });
     }
 
     res.json({ review });
