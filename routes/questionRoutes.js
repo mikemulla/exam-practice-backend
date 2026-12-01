@@ -1,4 +1,5 @@
 const express = require("express");
+const { canAccessSubject, accessibleLevels } = require("../utils/levelAccess");
 const mongoose = require("mongoose");
 const multer = require("multer");
 
@@ -225,10 +226,7 @@ async function userCanAccessQuestion(userId, questionId) {
 
   if (!question || !question.subjectId) return false;
 
-  return (
-    question.subjectId.courseId.toString() === user.courseId.toString() &&
-    Number(question.subjectId.level) === Number(user.level)
-  );
+  return canAccessSubject(question.subjectId, user);
 }
 
 router.post(
@@ -484,7 +482,7 @@ router.get(
       const subject = await Subject.findOne({
         _id: req.params.subjectId,
         courseId: user.courseId,
-        level: user.level,
+        level: accessibleLevels(user),
       });
 
       if (!subject) {
@@ -529,9 +527,7 @@ router.get(
         return res.status(404).json({ message: "Subject not found" });
       }
 
-      const allowed =
-        topic.subjectId.courseId.toString() === user.courseId.toString() &&
-        Number(topic.subjectId.level) === Number(user.level);
+      const allowed = canAccessSubject(topic.subjectId, user);
 
       if (!allowed) {
         return res.status(403).json({

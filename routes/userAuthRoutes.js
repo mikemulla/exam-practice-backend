@@ -26,6 +26,7 @@ const {
 
 const router = express.Router();
 const UserLogin = require("../models/UserLogin");
+const { levelChangeCheck } = require("../utils/levelAccess");
 const { deviceFrom } = require("../utils/activity");
 
 // Remember each sign-in for the admin Students page. Never blocks the login.
@@ -124,6 +125,35 @@ router.get("/me", verifyUserToken, async (req, res) => {
   } catch (error) {
     console.error("Fetch profile error:", error);
     res.status(500).json({ message: "Failed to fetch profile" });
+  }
+});
+
+// Move up a class (or undo a move made by mistake within a week).
+router.post("/me/level", verifyUserToken, async (req, res) => {
+  try {
+    const user = await User.findById(req.userId);
+    if (!user) return res.status(404).json({ message: "User not found" });
+    const check = levelChangeCheck(user, req.body?.level, new Date());
+    if (!check.ok) return res.status(400).json({ message: check.message });
+
+    const from = user.level;
+    user.level = Number(req.body.level);
+    if (check.undo) {
+      user.previousLevel = null;
+      user.levelChangedAt = null;
+    } else {
+      user.previousLevel = from;
+      user.levelChangedAt = new Date();
+    }
+    await user.save();
+
+    const fresh = await User.findById(user._id)
+      .populate("courseId", "name")
+      .select("-password -resetPasswordToken -resetPasswordExpires");
+    res.json({ message: check.undo ? `Moved back to ${user.level} Level.` : `You're now in ${user.level} Level.`, user: fresh });
+  } catch (error) {
+    console.error("Change level error:", error);
+    res.status(500).json({ message: "Couldn't change your level. Please try again." });
   }
 });
 
@@ -264,12 +294,6 @@ router.post(
       user.resetPasswordToken = hashedToken;
       user.resetPasswordExpires = Date.now() + 60 * 60 * 1000;
       await user.save();
-
-      console.log("RESET DEBUG:", {
-        email: user.email,
-        newPasswordStartsWith: user.password.slice(0, 7),
-        newPasswordLength: user.password.length,
-      });
 
       res.json({
         message: "If that email exists, a reset link has been sent.",

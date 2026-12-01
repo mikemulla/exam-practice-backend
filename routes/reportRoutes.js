@@ -1,4 +1,5 @@
 const express = require("express");
+const { canAccessSubject } = require("../utils/levelAccess");
 const { verifyAdminToken, verifyUserToken } = require("../middleware/authMiddleware");
 
 const REASONS = ["wrong_answer", "unclear", "typo", "explanation", "image", "other"];
@@ -82,7 +83,7 @@ function createReportRouter({ User, Subject, Question, QuestionReport, TestResul
       if (!user) throw httpError(404, "User not found");
       if (!question) throw httpError(404, "That question no longer exists.");
       const subject = await Subject.findById(question.subjectId);
-      const allowed = subject && String(subject.courseId) === String(user.courseId) && Number(subject.level) === Number(user.level);
+      const allowed = canAccessSubject(subject, user);
       if (!allowed) throw httpError(404, "That question no longer exists.");
 
       const existing = await QuestionReport.findOne({ userId: req.userId, questionId, status: "open" });

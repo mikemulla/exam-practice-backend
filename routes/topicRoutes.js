@@ -1,4 +1,5 @@
 const express = require("express");
+const { canAccessSubject, accessibleLevels } = require("../utils/levelAccess");
 const mongoose = require("mongoose");
 const Topic = require("../models/Topic");
 const Question = require("../models/Question");
@@ -133,7 +134,8 @@ router.get("/", verifyUserToken, paginationValidation, async (req, res) => {
       return res.status(400).json({ message: "Invalid subject ID" });
     }
 
-    const subjectQuery = { courseId: user.courseId, level: user.level };
+    // Without specific subjects, list the student's own level; named subjects may be from earlier years.
+    const subjectQuery = { courseId: user.courseId, level: requestedIds.length > 0 ? accessibleLevels(user) : user.level };
     if (requestedIds.length > 0) {
       subjectQuery._id = { $in: requestedIds };
     }
@@ -204,7 +206,7 @@ router.get(
       const subject = await Subject.findOne({
         _id: req.params.subjectId,
         courseId: user.courseId,
-        level: user.level,
+        level: accessibleLevels(user),
       });
 
       if (!subject) {
@@ -264,9 +266,7 @@ router.get("/:id", verifyUserToken, validObjectId("id"), async (req, res) => {
     if (!topic.subjectId)
       return res.status(404).json({ message: "Subject not found" });
 
-    const allowed =
-      topic.subjectId.courseId.toString() === user.courseId.toString() &&
-      Number(topic.subjectId.level) === Number(user.level);
+    const allowed = canAccessSubject(topic.subjectId, user);
 
     if (!allowed) {
       return res

@@ -1,4 +1,5 @@
 const express = require("express");
+const { canAccessSubject } = require("../utils/levelAccess");
 const crypto = require("crypto");
 const { verifyUserToken } = require("../middleware/authMiddleware");
 const { bumpResultsVersion } = require("../utils/resultsVersion");
@@ -171,10 +172,7 @@ function createTestRouter(deps) {
         subject = await Subject.findById(subjectId);
       }
       if (!subject) throw httpError(404, "Subject not found");
-      const allowed =
-        String(subject.courseId) === String(user.courseId) &&
-        Number(subject.level) === Number(user.level);
-      if (!allowed) throw httpError(403, "You are not allowed to take this test");
+      if (!canAccessSubject(subject, user)) throw httpError(403, "You are not allowed to take this test");
 
       const mode = requestedMode === "review" ? "review" : requestedMode === "mistakes" ? "mistakes" : retryIds ? "retry" : topic ? "topic" : requestedMode === "random" ? "random" : "subject";
       const query = retryIds
@@ -287,7 +285,7 @@ function createTestRouter(deps) {
       const subjects = subjectIds.length ? await Subject.find({ _id: { $in: subjectIds } }).select("name courseId level").lean() : [];
       const allowed = new Map(
         subjects
-          .filter((s) => String(s.courseId) === String(user.courseId) && Number(s.level) === Number(user.level))
+          .filter((s) => canAccessSubject(s, user))
           .map((s) => [String(s._id), s.name]),
       );
       const items = schedule.filter((q) => allowed.has(q.subjectId));
@@ -333,7 +331,7 @@ function createTestRouter(deps) {
       // Only subjects the student still has access to.
       const allowed = new Map(
         subjects
-          .filter((s) => String(s.courseId) === String(user.courseId) && Number(s.level) === Number(user.level))
+          .filter((s) => canAccessSubject(s, user))
           .map((s) => [String(s._id), s.name]),
       );
       const topicName = new Map(topics.map((t) => [String(t._id), t.name]));

@@ -1,4 +1,5 @@
 const express = require("express");
+const { buildBoard } = require("./leaderboardRoutes");
 const { verifyAdminToken } = require("../middleware/authMiddleware");
 const { computeInsights } = require("./reportRoutes");
 const { dayKey, lagosMidnight, statusOf, ONLINE_MS } = require("../utils/activity");
@@ -247,6 +248,34 @@ function createAdminRouter({
   });
 
   // ---------- Students with login status ----------
+  // ---------- Leaderboard (one class, with names; students only ever see positions) ----------
+  router.get("/leaderboard", async (req, res) => {
+    try {
+      const courseId = String(req.query.courseId || "");
+      const level = Number(req.query.level);
+      if (!/^[a-f0-9]{24}$/i.test(courseId)) return res.status(400).json({ message: "Choose a course" });
+      if (![100, 200, 300, 400, 500, 600].includes(level)) return res.status(400).json({ message: "Choose a level" });
+      const period = req.query.period === "month" ? "month" : "all";
+      const board = await buildBoard({ User, TestResult, Subject, courseId, level, period, now: now() });
+      const top = board.rows.slice(0, 100);
+      const people = await User.find({ _id: { $in: top.map((r) => r.userId) } }).select("fullName email lastSeenAt").lean();
+      const byId = new Map(people.map((u) => [String(u._id), u]));
+      res.json({
+        period,
+        level,
+        classSize: board.classSize,
+        rankedCount: board.rows.length,
+        rows: top.map((r) => {
+          const u = byId.get(r.userId) || {};
+          return { rank: r.rank, perfects: r.perfects, reachedAt: new Date(r.reachedAt), userId: r.userId, fullName: u.fullName || "Deleted student", email: u.email || "", lastSeenAt: u.lastSeenAt || null };
+        }),
+      });
+    } catch (error) {
+      console.error("Admin leaderboard error:", error);
+      res.status(500).json({ message: "Couldn't load the leaderboard" });
+    }
+  });
+
   router.get("/students", async (req, res) => {
     try {
       const t = now();

@@ -90,7 +90,35 @@ function rankResults(results) {
   return rows.map((row, index) => ({ ...row, rank: index + 1 }));
 }
 
-function createLeaderboardRouter({ User, Course, TestResult, now = () => new Date() }) {
+/**
+ * Rank one class (course + level). Only perfect scores on that level's own subjects count,
+ * so revising earlier years or carrying results over after moving up a class doesn't help.
+ * Returns { rows: [{ userId, perfects, reachedAt, rank }], classSize, results }.
+ */
+async function buildBoard({ User, TestResult, Subject, courseId, level, period, now }) {
+  const classmates = await User.find({ courseId, level }).select("_id").lean();
+  const ids = classmates.map((u) => u._id);
+  const since = periodStart(period, now);
+  const base = {
+    userId: { $in: ids },
+    total: { $gte: MIN_QUESTIONS },
+    $expr: { $eq: ["$score", "$total"] },
+  };
+  if (since) base.createdAt = { $gte: since };
+  if (Subject) {
+    const subjects = await Subject.find({ courseId, level }).select("_id").lean();
+    base.subjectId = { $in: subjects.map((x) => x._id) };
+  }
+  const fields = "userId subjectId topicId mode score total sessionId createdAt submittedAt";
+  const [sessionResults, legacyResults] = await Promise.all([
+    TestResult.find({ ...base, sessionId: { $ne: null } }).select(fields).lean(),
+    TestResult.find({ ...base, sessionId: null, "answers.0": { $exists: true } }).select(fields).lean(),
+  ]);
+  const results = [...sessionResults, ...legacyResults.map((r) => ({ ...r, legacyVerified: true }))];
+  return { rows: rankResults(results), classSize: ids.length, results };
+}
+
+function createLeaderboardRouter({ User, Course, TestResult, Subject = null, now = () => new Date() }) {
   const router = express.Router();
   const cache = new Map();
 
@@ -109,28 +137,8 @@ function createLeaderboardRouter({ User, Course, TestResult, now = () => new Dat
       let cached = cache.get(cacheKey);
 
       if (!cached || current.getTime() - cached.at > CACHE_MS || cached.version !== getResultsVersion()) {
-        const classmates = await User.find({ courseId: me.courseId, level }).select("_id").lean();
-        const ids = classmates.map((u) => u._id);
-        const since = periodStart(period, current);
-
-        const base = {
-          userId: { $in: ids },
-          total: { $gte: MIN_QUESTIONS },
-          $expr: { $eq: ["$score", "$total"] },
-        };
-        if (since) base.createdAt = { $gte: since };
-        const fields = "userId subjectId topicId mode score total sessionId createdAt submittedAt";
-
-        const [sessionResults, legacyResults] = await Promise.all([
-          TestResult.find({ ...base, sessionId: { $ne: null } }).select(fields).lean(),
-          TestResult.find({ ...base, sessionId: null, "answers.0": { $exists: true } }).select(fields).lean(),
-        ]);
-        const results = [
-          ...sessionResults,
-          ...legacyResults.map((r) => ({ ...r, legacyVerified: true })),
-        ];
-
-        cached = { at: current.getTime(), version: getResultsVersion(), rows: rankResults(results), classSize: ids.length, results };
+        const board = await buildBoard({ User, TestResult, Subject, courseId: me.courseId, level, period, now: current });
+        cached = { at: current.getTime(), version: getResultsVersion(), ...board };
         cache.set(cacheKey, cached);
       }
 
@@ -197,7 +205,8 @@ function createDefaultLeaderboardRouter() {
     User: require("../models/User"),
     Course: require("../models/Course"),
     TestResult: require("../models/TestResult"),
+    Subject: require("../models/Subject"),
   });
 }
 
-module.exports = { createLeaderboardRouter, createDefaultLeaderboardRouter, rankResults, perfectKey, explainPerfect };
+module.exports = { createLeaderboardRouter, createDefaultLeaderboardRouter, rankResults, perfectKey, explainPerfect, buildBoard };

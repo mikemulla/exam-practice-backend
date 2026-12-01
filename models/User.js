@@ -31,6 +31,9 @@ const userSchema = new mongoose.Schema(
       enum: [100, 200, 300, 400, 500, 600],
       index: true,
     },
+    // Set when a student moves up a class themselves (Settings), so they can undo a mistake for a week.
+    levelChangedAt: { type: Date, default: null },
+    previousLevel: { type: Number, default: null },
     // Weekly progress email (students can switch it off; one-click unsubscribe link in each email).
     weeklyDigest: { type: Boolean, default: true },
     // Which version of the in-app intro slideshow the student has seen (0 = none).

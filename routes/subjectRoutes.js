@@ -1,4 +1,5 @@
 const express = require("express");
+const { canAccessSubject, accessibleLevels, pickLevel, LEVELS } = require("../utils/levelAccess");
 const mongoose = require("mongoose");
 const Subject = require("../models/Subject");
 const Topic = require("../models/Topic");
@@ -54,7 +55,8 @@ router.get("/", verifyUserToken, paginationValidation, async (req, res) => {
     if (!user) return res.status(404).json({ message: "User not found" });
 
     const { page, limit, skip } = getPagination(req);
-    const query = { courseId: user.courseId, level: user.level };
+    // ?level=200 lets a senior student list an earlier year's subjects.
+    const query = { courseId: user.courseId, level: pickLevel(req.query.level, user) };
 
     const [subjects, total] = await Promise.all([
       Subject.find(query).sort({ createdAt: -1 }).skip(skip).limit(limit),
@@ -68,6 +70,26 @@ router.get("/", verifyUserToken, paginationValidation, async (req, res) => {
   }
 });
 
+// Levels this student can open (their own and earlier), with how many subjects each has.
+router.get("/levels", verifyUserToken, async (req, res) => {
+  try {
+    const user = await User.findById(req.userId);
+    if (!user) return res.status(404).json({ message: "User not found" });
+    const rows = await Subject.aggregate([
+      { $match: { courseId: user.courseId, level: accessibleLevels(user) } },
+      { $group: { _id: "$level", subjects: { $sum: 1 } } },
+    ]);
+    const counts = new Map(rows.map((r) => [Number(r._id), r.subjects]));
+    const levels = LEVELS.filter((l) => l <= Number(user.level) && (counts.has(l) || l === Number(user.level)))
+      .map((level) => ({ level, subjects: counts.get(level) || 0, current: level === Number(user.level) }))
+      .reverse();
+    res.json({ levels, current: Number(user.level) });
+  } catch (error) {
+    console.error("Fetch levels error:", error);
+    res.status(500).json({ message: "Failed to fetch levels" });
+  }
+});
+
 router.get("/:id", verifyUserToken, validObjectId("id"), async (req, res) => {
   try {
     const user = await User.findById(req.userId);
@@ -76,8 +98,7 @@ router.get("/:id", verifyUserToken, validObjectId("id"), async (req, res) => {
     const subject = await Subject.findById(req.params.id);
     if (!subject) return res.status(404).json({ message: "Subject not found" });
 
-    const allowed =
-      subject.courseId.toString() === user.courseId.toString() && Number(subject.level) === Number(user.level);
+    const allowed = canAccessSubject(subject, user);
 
     if (!allowed) {
       return res.status(403).json({ message: "You are not allowed to access this subject" });
