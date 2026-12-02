@@ -188,6 +188,12 @@ const bulkQuestionValidation = [
       if (!mongoose.Types.ObjectId.isValid(value)) throw new Error("Invalid topicId in question");
       return true;
     }),
+  body("questions.*.imageName")
+    .optional({ values: "falsy" })
+    .isString()
+    .withMessage("imageName must be text")
+    .isLength({ max: 120 })
+    .withMessage("imageName is too long"),
   body("questions.*.questionText")
     .trim()
     .notEmpty()

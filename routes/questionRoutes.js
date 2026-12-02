@@ -4,6 +4,8 @@ const mongoose = require("mongoose");
 const multer = require("multer");
 
 const Question = require("../models/Question");
+const QuestionImage = require("../models/QuestionImage");
+const { normalizeImageName } = require("../utils/imageFiles");
 const Topic = require("../models/Topic");
 const Subject = require("../models/Subject");
 const User = require("../models/User");
@@ -121,7 +123,9 @@ function addImageMetadata(question) {
   return {
     ...plainQuestion,
     hasImage: Boolean(
-      plainQuestion.imageContentType || plainQuestion.imageSize,
+      plainQuestion.imageContentType ||
+        plainQuestion.imageSize ||
+        plainQuestion.imageName,
     ),
   };
 }
@@ -216,6 +220,30 @@ async function validateQuestionRelationship(subjectId, topicId) {
   return { ok: true };
 }
 
+// Names in `names` that aren't in the picture library.
+async function missingImageNames(names) {
+  const wanted = [...new Set(names.filter(Boolean))];
+  if (!wanted.length) return [];
+  const found = await QuestionImage.find({ name: { $in: wanted } }).select("name").lean();
+  const have = new Set(found.map((image) => image.name));
+  return wanted.filter((name) => !have.has(name));
+}
+
+const missingMessage = (missing) =>
+  `Picture${missing.length === 1 ? "" : "s"} not in the library: ${missing.slice(0, 10).join(", ")}${missing.length > 10 ? ` and ${missing.length - 10} more` : ""}. Upload ${missing.length === 1 ? "it" : "them"} on the Pictures page first.`;
+
+// The question's own picture, or the library picture it points to.
+async function loadQuestionPicture(questionId) {
+  const question = await Question.findById(questionId).select("imageData imageContentType imageName");
+  if (!question) return null;
+  if (question.imageData && question.imageContentType) {
+    return { imageData: question.imageData, imageContentType: question.imageContentType };
+  }
+  if (!question.imageName) return null;
+  const image = await QuestionImage.findOne({ name: question.imageName }).select("+data contentType").lean();
+  return image ? { imageData: image.data, imageContentType: image.contentType } : null;
+}
+
 async function userCanAccessQuestion(userId, questionId) {
   const user = await User.findById(userId);
   if (!user) return false;
@@ -272,6 +300,12 @@ router.post(
           .json({ message: relationship.message });
       }
 
+      const imageName = req.file ? "" : normalizeImageName(req.body.imageName);
+      const missing = await missingImageNames([imageName]);
+      if (missing.length) {
+        return res.status(400).json({ message: missingMessage(missing) });
+      }
+
       const question = await Question.create({
         subjectId,
         topicId,
@@ -280,6 +314,7 @@ router.post(
         correctAnswer,
         explanation,
         ...buildImagePayload(req.file),
+        imageName,
       });
 
       res.status(201).json(lightQuestionResponse(question));
@@ -327,7 +362,15 @@ router.post(
         });
       }
 
-      const formattedQuestions = questions.map((question) => ({
+      const imageNames = questions.map((question) =>
+        normalizeImageName(question.imageName),
+      );
+      const missing = await missingImageNames(imageNames);
+      if (missing.length) {
+        return res.status(400).json({ message: missingMessage(missing), missing });
+      }
+
+      const formattedQuestions = questions.map((question, i) => ({
         subjectId,
         topicId: question.topicId,
         questionText: question.questionText.trim(),
@@ -340,6 +383,7 @@ router.post(
         imageContentType: "",
         imageOriginalName: "",
         imageSize: 0,
+        imageName: imageNames[i],
       }));
 
       const savedQuestions = await Question.insertMany(formattedQuestions, {
@@ -564,18 +608,14 @@ router.get(
         });
       }
 
-      const question = await Question.findById(req.params.id).select(
-        "imageData imageContentType",
-      );
+      const picture = await loadQuestionPicture(req.params.id);
 
-      if (!question || !question.imageData || !question.imageContentType) {
+      if (!picture) {
         return res.status(404).json({ message: "Image not found" });
       }
 
-      res.json({
-        imageData: question.imageData,
-        imageContentType: question.imageContentType,
-      });
+      res.set("Cache-Control", "private, max-age=3600");
+      res.json(picture);
     } catch (error) {
       console.error("Fetch question image error:", error);
       res.status(500).json({ message: "Failed to fetch question image" });
@@ -589,18 +629,14 @@ router.get(
   validObjectId("id"),
   async (req, res) => {
     try {
-      const question = await Question.findById(req.params.id).select(
-        "imageData imageContentType",
-      );
+      const picture = await loadQuestionPicture(req.params.id);
 
-      if (!question || !question.imageData || !question.imageContentType) {
+      if (!picture) {
         return res.status(404).json({ message: "Image not found" });
       }
 
-      res.json({
-        imageData: question.imageData,
-        imageContentType: question.imageContentType,
-      });
+      res.set("Cache-Control", "private, max-age=3600");
+      res.json(picture);
     } catch (error) {
       console.error("Fetch admin question image error:", error);
       res.status(500).json({ message: "Failed to fetch question image" });
@@ -681,11 +717,19 @@ router.put(
       };
 
       if (req.file) {
-        Object.assign(updatePayload, buildImagePayload(req.file));
+        Object.assign(updatePayload, buildImagePayload(req.file), { imageName: "" });
+      } else if (req.body.imageName !== undefined) {
+        const imageName = normalizeImageName(req.body.imageName);
+        const missing = await missingImageNames([imageName]);
+        if (missing.length) {
+          return res.status(400).json({ message: missingMessage(missing) });
+        }
+        updatePayload.imageName = imageName;
+        if (imageName) Object.assign(updatePayload, buildImagePayload(null));
       }
 
       if (req.body.removeImage === "true") {
-        Object.assign(updatePayload, buildImagePayload(null));
+        Object.assign(updatePayload, buildImagePayload(null), { imageName: "" });
       }
 
       const updatedQuestion = await Question.findByIdAndUpdate(

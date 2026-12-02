@@ -41,6 +41,7 @@ function publicQuestion(q) {
     questionText: q.questionText,
     options: [...(q.options || [])],
     hasImage: Boolean(q.hasImage),
+    ...(q.imageKey ? { imageKey: q.imageKey } : {}),
   };
 }
 
@@ -97,7 +98,7 @@ function reviewPayload(graded) {
 
 function createTestRouter(deps) {
   const {
-    User, Subject, Topic, Question, TestSession, TestResult, unlockBadges,
+    User, Subject, Topic, Question, TestSession, TestResult, unlockBadges, QuestionImage = null,
     now = () => new Date(),
     random = crypto.randomInt,
   } = deps;
@@ -179,7 +180,7 @@ function createTestRouter(deps) {
         ? { _id: { $in: retryIds }, subjectId: subject._id }
         : topic ? { topicId: topic._id } : { subjectId: subject._id };
       const docs = await Question.find(query)
-        .select("questionText options correctAnswer explanation imageSize imageContentType")
+        .select("questionText options correctAnswer explanation imageSize imageContentType imageName")
         .lean();
       const unique = Array.from(new Map(docs.map((q) => [String(q._id), q])).values());
       if (unique.length === 0) throw httpError(404, "There are no questions in this test yet.");
@@ -193,6 +194,16 @@ function createTestRouter(deps) {
         const limit = Math.min(Math.max(parseInt(req.body?.limit, 10) || 30, 1), MAX_MISTAKE_QUESTIONS);
         chosen = chosen.slice(0, limit);
       }
+
+      // Library pictures: give questions that share one the same opaque key (never the name,
+      // which could give the answer away), and skip names whose picture was removed.
+      const libraryNames = [...new Set(chosen.map((q) => q.imageName).filter(Boolean))];
+      const libraryKeys = new Map();
+      if (QuestionImage && libraryNames.length) {
+        const found = await QuestionImage.find({ name: { $in: libraryNames } }).select("_id name").lean();
+        for (const image of found) libraryKeys.set(image.name, String(image._id));
+      }
+      const ownPicture = (q) => Boolean(q.imageSize || q.imageContentType);
 
       const startedAt = now();
       const session = await TestSession.create({
@@ -209,7 +220,8 @@ function createTestRouter(deps) {
           options: shuffle(q.options || [], random),
           correctAnswer: q.correctAnswer,
           explanation: q.explanation,
-          hasImage: Boolean(q.imageSize || q.imageContentType),
+          hasImage: ownPicture(q) || libraryKeys.has(q.imageName),
+          imageKey: !ownPicture(q) && libraryKeys.has(q.imageName) ? libraryKeys.get(q.imageName) : undefined,
         })),
       });
 
@@ -554,6 +566,7 @@ function createDefaultTestRouter() {
     Question: require("../models/Question"),
     TestSession: require("../models/TestSession"),
     TestResult: require("../models/TestResult"),
+    QuestionImage: require("../models/QuestionImage"),
     unlockBadges: require("../utils/badges").unlockBadges,
   });
 }

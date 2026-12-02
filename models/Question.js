@@ -61,6 +61,16 @@ const questionSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+
+    // Or a picture from the shared library (QuestionImage.name), so one picture
+    // can serve many questions without being stored again.
+    imageName: {
+      type: String,
+      default: "",
+      trim: true,
+      lowercase: true,
+      index: true,
+    },
   },
   { timestamps: true },
 );

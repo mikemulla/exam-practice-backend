@@ -11,6 +11,8 @@ const sessionQuestionSchema = new mongoose.Schema(
     correctAnswer: String,
     explanation: String,
     hasImage: Boolean,
+    // Same value for questions that share a library picture, so the browser loads it once.
+    imageKey: String,
   },
   { _id: false },
 );
