@@ -309,6 +309,21 @@ if (process.env.DIGEST_AUTO !== "off" && process.env.NODE_ENV !== "test") {
   setTimeout(tick, 60 * 1000).unref();
 }
 
+// Daily 7pm reminder notifications (web push). An outside scheduler can call
+// POST /api/push/run at 7pm Lagos time; the hourly check below is a backup for when the server is awake.
+const { createDefaultPushRouter } = require("./routes/pushRoutes");
+const { isReminderWindow, pushConfigured } = require("./utils/pushReminders");
+const push = createDefaultPushRouter();
+app.use("/api/push", push.router);
+if (process.env.PUSH_AUTO !== "off" && process.env.NODE_ENV !== "test") {
+  const pushTick = () => {
+    if (!pushConfigured() || !isReminderWindow(new Date())) return;
+    push.run({ now: new Date() }).catch((error) => console.error("Daily reminders failed:", error));
+  };
+  setInterval(pushTick, 15 * 60 * 1000).unref();
+  setTimeout(pushTick, 60 * 1000).unref();
+}
+
 app.use("/api/notifications", notificationRoutes);
 
 app.use("/api/badges", badgeRoutes);

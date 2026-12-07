@@ -1,0 +1,133 @@
+// Daily reminder notifications (web push).
+// At 7pm Lagos time, every student who turned reminders on and has not practised today
+// gets one notification, mentioning their streak if they have one.
+// Needs VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT in the environment.
+
+const webpush = require("web-push");
+
+const REMINDER_HOUR = 19; // Lagos time
+const LAGOS_OFFSET_MS = 60 * 60 * 1000; // Lagos is UTC+1 all year (no daylight saving)
+
+function pushConfigured() {
+  return Boolean(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY && process.env.VAPID_SUBJECT);
+}
+
+let configuredWith = null;
+function ensureVapid() {
+  if (!pushConfigured()) return false;
+  const key = process.env.VAPID_PUBLIC_KEY + process.env.VAPID_SUBJECT;
+  if (configuredWith !== key) {
+    webpush.setVapidDetails(process.env.VAPID_SUBJECT, process.env.VAPID_PUBLIC_KEY, process.env.VAPID_PRIVATE_KEY);
+    configuredWith = key;
+  }
+  return true;
+}
+
+const lagosDay = (date) => new Date(date.getTime() + LAGOS_OFFSET_MS).toISOString().slice(0, 10);
+const lagosHour = (date) => new Date(date.getTime() + LAGOS_OFFSET_MS).getUTCHours();
+const isReminderWindow = (date) => lagosHour(date) === REMINDER_HOUR;
+
+// Same rule as the dashboard streak (UTC days with at least one finished test).
+function streakFrom(dayKeys, now) {
+  const days = new Set(dayKeys);
+  const cursor = new Date(now);
+  if (!days.has(cursor.toISOString().slice(0, 10))) cursor.setUTCDate(cursor.getUTCDate() - 1);
+  let streak = 0;
+  while (days.has(cursor.toISOString().slice(0, 10))) {
+    streak += 1;
+    cursor.setUTCDate(cursor.getUTCDate() - 1);
+  }
+  return streak;
+}
+
+const PLAIN = [
+  "Ten minutes of questions today keeps exam week calm.",
+  "A short practice now beats a long night before the exam.",
+  "Pick one topic and answer a few questions. That's today done.",
+];
+
+function reminderMessage(streak, now) {
+  if (streak > 0) {
+    return {
+      title: `Keep your 🔥 ${streak}-day streak`,
+      body: "You haven't practised yet today. A quick test before midnight keeps it going.",
+      url: "/user-dashboard",
+      tag: "bambo-daily",
+    };
+  }
+  const pick = PLAIN[Number(lagosDay(now).slice(-2)) % PLAIN.length];
+  return { title: "Time for a quick practice", body: pick, url: "/user-dashboard", tag: "bambo-daily" };
+}
+
+async function sendTo(sub, payload, PushSubscription) {
+  try {
+    await webpush.sendNotification(
+      { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } },
+      JSON.stringify(payload),
+      { TTL: 4 * 60 * 60 },
+    );
+    return "sent";
+  } catch (error) {
+    // 404 and 410 mean the browser has dropped this subscription for good.
+    if (error?.statusCode === 404 || error?.statusCode === 410) {
+      await PushSubscription.deleteOne({ _id: sub._id });
+      return "removed";
+    }
+    const failures = Number(sub.failures || 0) + 1;
+    if (failures >= 5) await PushSubscription.deleteOne({ _id: sub._id });
+    else await PushSubscription.updateOne({ _id: sub._id }, { $set: { failures } });
+    return "failed";
+  }
+}
+
+// Sends today's reminders. Safe to call more than once a day: each browser gets at most one.
+async function runDailyReminders({ PushSubscription, TestResult }, { now = new Date() } = {}) {
+  const stats = { considered: 0, sent: 0, skippedPractised: 0, removed: 0, failed: 0 };
+  if (!ensureVapid()) return { ...stats, note: "Push is not configured" };
+  const today = lagosDay(now);
+  const subs = await PushSubscription.find({ lastSentDay: { $ne: today } }).lean();
+  const byUser = new Map();
+  for (const s of subs) {
+    const key = String(s.userId);
+    if (!byUser.has(key)) byUser.set(key, []);
+    byUser.get(key).push(s);
+  }
+  // Lagos midnight today, as a UTC instant.
+  const startOfToday = new Date(Date.parse(`${today}T00:00:00Z`) - LAGOS_OFFSET_MS);
+  const since = new Date(now.getTime() - 400 * 24 * 60 * 60 * 1000);
+  for (const [userId, list] of byUser) {
+    stats.considered += list.length;
+    const results = await TestResult.find({ userId, createdAt: { $gte: since } }, { createdAt: 1 }).lean();
+    const practisedToday = results.some((r) => new Date(r.createdAt) >= startOfToday);
+    if (practisedToday) {
+      stats.skippedPractised += list.length;
+      await PushSubscription.updateMany({ _id: { $in: list.map((s) => s._id) } }, { $set: { lastSentDay: today } });
+      continue;
+    }
+    const streak = streakFrom(results.map((r) => new Date(r.createdAt).toISOString().slice(0, 10)), now);
+    const payload = reminderMessage(streak, now);
+    for (const sub of list) {
+      const outcome = await sendTo(sub, payload, PushSubscription);
+      if (outcome === "sent") {
+        stats.sent += 1;
+        await PushSubscription.updateOne({ _id: sub._id }, { $set: { lastSentDay: today, failures: 0 } });
+      } else if (outcome === "removed") stats.removed += 1;
+      else stats.failed += 1;
+    }
+  }
+  return stats;
+}
+
+// A one-off notification to every browser of one student (the "send me a test" button).
+async function sendTest({ PushSubscription }, userId) {
+  if (!ensureVapid()) return { sent: 0, note: "Push is not configured" };
+  const subs = await PushSubscription.find({ userId }).lean();
+  let sent = 0;
+  for (const sub of subs) {
+    const outcome = await sendTo(sub, { title: "Reminders are on", body: "You'll hear from Bambo at 7pm on days you haven't practised.", url: "/user-dashboard", tag: "bambo-test" }, PushSubscription);
+    if (outcome === "sent") sent += 1;
+  }
+  return { sent };
+}
+
+module.exports = { pushConfigured, runDailyReminders, sendTest, isReminderWindow, lagosDay, streakFrom, reminderMessage };
