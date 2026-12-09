@@ -590,6 +590,9 @@ function createDefaultTestRouter() {
       User: require("../models/User"),
       Badge: require("../models/Badge"),
       Challenge: require("../models/Challenge"),
+      // Phone notification to the challenge's creator (only if they turned notifications on).
+      notify: (userId, payload) =>
+        require("../utils/pushReminders").sendToUser({ PushSubscription: require("../models/PushSubscription") }, userId, payload),
     }),
   });
 }

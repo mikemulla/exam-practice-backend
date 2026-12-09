@@ -118,16 +118,20 @@ async function runDailyReminders({ PushSubscription, TestResult }, { now = new D
   return stats;
 }
 
-// A one-off notification to every browser of one student (the "send me a test" button).
-async function sendTest({ PushSubscription }, userId) {
+// One notification to every browser of one student (only students who turned notifications on).
+async function sendToUser({ PushSubscription }, userId, payload) {
   if (!ensureVapid()) return { sent: 0, note: "Push is not configured" };
   const subs = await PushSubscription.find({ userId }).lean();
   let sent = 0;
   for (const sub of subs) {
-    const outcome = await sendTo(sub, { title: "Reminders are on", body: "You'll hear from Bambo at 7pm on days you haven't practised.", url: "/user-dashboard", tag: "bambo-test" }, PushSubscription);
-    if (outcome === "sent") sent += 1;
+    if ((await sendTo(sub, payload, PushSubscription)) === "sent") sent += 1;
   }
   return { sent };
 }
 
-module.exports = { pushConfigured, runDailyReminders, sendTest, isReminderWindow, lagosDay, streakFrom, reminderMessage };
+// The "send me a test" button.
+async function sendTest({ PushSubscription }, userId) {
+  return sendToUser({ PushSubscription }, userId, { title: "Reminders are on", body: "You'll hear from Bambo at 7pm on days you haven't practised.", url: "/user-dashboard", tag: "bambo-test" });
+}
+
+module.exports = { pushConfigured, runDailyReminders, sendTest, sendToUser, isReminderWindow, lagosDay, streakFrom, reminderMessage };

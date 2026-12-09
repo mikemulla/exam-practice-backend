@@ -29,12 +29,25 @@ function gridFor(questionIds, answers) {
   }).join("");
 }
 
-// Save a finished challenge attempt (once per student).
-async function recordAttempt({ Challenge, User }, { userId, session, resultId, score, total, graded, at }) {
-  const challenge = await Challenge.findById(session.challengeId).select("code questionIds attempts.userId");
+// The phone notification the challenge's creator gets when a classmate finishes it.
+function challengeMessage({ takerName, score, total, creatorScore, creatorTotal, topic, code, count = 1 }) {
+  const who = String(takerName || "A classmate").split(" ")[0];
+  const on = topic || "your test";
+  const share = (s, t) => Number(s || 0) / (Number(t) || 1);
+  const diff = share(score, total) - share(creatorScore, creatorTotal);
+  const base = { url: `/c/${code}`, tag: `bambo-challenge-${code}-${count}` };
+  if (diff > 0) return { ...base, title: `⚔️ ${who} beat your challenge`, body: `${who} got ${score}/${total}, you got ${creatorScore}/${creatorTotal} on ${on}. Tap for a rematch.` };
+  if (diff < 0) return { ...base, title: `🏆 You beat ${who}`, body: `${who} got ${score}/${total} on ${on}, you got ${creatorScore}/${creatorTotal}. Tap to see the breakdown.` };
+  return { ...base, title: `🤝 ${who} drew with you`, body: `You both got ${creatorScore}/${creatorTotal} on ${on}. Tap to see the breakdown.` };
+}
+
+// Save a finished challenge attempt (once per student) and tell the creator.
+async function recordAttempt({ Challenge, User, notify = null }, { userId, session, resultId, score, total, graded, at }) {
+  const challenge = await Challenge.findById(session.challengeId).select("code creatorId score total subjectName topicName questionIds attempts.userId");
   if (!challenge) return null;
+  const already = (challenge.attempts || []).some((a) => String(a.userId) === String(userId));
   const user = await User.findById(userId).select("fullName").lean();
-  await Challenge.updateOne(
+  const saved = await Challenge.updateOne(
     { _id: challenge._id, "attempts.userId": { $ne: userId } },
     {
       $push: {
@@ -50,11 +63,20 @@ async function recordAttempt({ Challenge, User }, { userId, session, resultId, s
       },
     },
   );
+  const added = !already && (saved?.modifiedCount ?? 1) > 0;
+  if (added && notify && challenge.creatorId) {
+    const payload = challengeMessage({
+      takerName: user?.fullName, score, total, creatorScore: challenge.score, creatorTotal: challenge.total,
+      topic: challenge.topicName || challenge.subjectName, code: challenge.code, count: (challenge.attempts || []).length + 1,
+    });
+    // Don't make the student wait for the notification to go out.
+    Promise.resolve().then(() => notify(challenge.creatorId, payload)).catch((error) => console.error("Challenge notification failed:", error.message));
+  }
   return { code: challenge.code };
 }
 
 // Runs after every saved test result: pays invite rewards and records challenge scores.
-function createAfterResult({ User, Badge, Challenge }) {
+function createAfterResult({ User, Badge, Challenge, notify = null }) {
   return async ({ userId, session, resultId, score, total, graded, at }) => {
     const extra = {};
     const reward = await rewardInvite({ User, Badge }, userId, at).catch((error) => {
@@ -63,7 +85,7 @@ function createAfterResult({ User, Badge, Challenge }) {
     });
     if (reward) extra.inviteReward = reward;
     if (session?.challengeId) {
-      const challenge = await recordAttempt({ Challenge, User }, { userId, session, resultId, score, total, graded, at });
+      const challenge = await recordAttempt({ Challenge, User, notify }, { userId, session, resultId, score, total, graded, at });
       if (challenge) extra.challenge = challenge;
     }
     return extra;
@@ -72,5 +94,5 @@ function createAfterResult({ User, Badge, Challenge }) {
 
 module.exports = {
   CHALLENGE_HOURS, MAX_ATTEMPTS, MAX_QUESTIONS, CHALLENGE_MODES,
-  makeChallengeCode, cleanChallengeCode, gridFor, recordAttempt, createAfterResult,
+  makeChallengeCode, cleanChallengeCode, gridFor, recordAttempt, createAfterResult, challengeMessage,
 };

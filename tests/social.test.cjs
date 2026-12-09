@@ -146,8 +146,9 @@ async function challengeFixture(t) {
     const res = await fetch(base + path, { method, headers: { 'Content-Type': 'application/json', ...(user ? { Authorization: 'Bearer ' + jwt.sign({ userId: user, role: 'user' }, process.env.JWT_SECRET) } : {}) }, body: body ? JSON.stringify(body) : undefined });
     return { status: res.status, body: await res.json() };
   }
-  const afterResult = createAfterResult({ User, Badge: collection(), Challenge });
-  return { call, User, Challenge, TestSession, afterResult, advance: h => { clock = new Date(clock.getTime() + h * 3600000); } };
+  const notes = [];
+  const afterResult = createAfterResult({ User, Badge: collection(), Challenge, notify: async (userId, payload) => { notes.push({ userId: String(userId), ...payload }); } });
+  return { call, User, Challenge, TestSession, afterResult, notes, advance: h => { clock = new Date(clock.getTime() + h * 3600000); } };
 }
 
 test('a challenge sends the same questions, hides the score, and shows a head-to-head', async t => {
@@ -191,6 +192,12 @@ test('a challenge sends the same questions, hides the score, and shows a head-to
   assert.deepEqual(extra.inviteReward, { amount: 20, inviterName: 'Ada' });
   await f.afterResult({ userId: chidi, session, resultId: oid(810), score: 4, total: 4, graded, at: new Date() });
   assert.equal(f.Challenge.docs[0].attempts.length, 1, 'one attempt per student');
+  await new Promise(r => setImmediate(r));
+  assert.equal(f.notes.length, 1, 'the creator is told once');
+  assert.equal(f.notes[0].userId, ada);
+  assert.equal(f.notes[0].title, '⚔️ Chidi beat your challenge');
+  assert.match(f.notes[0].body, /Chidi got 4\/4, you got 2\/4 on Pelvic Organ Prolapse/);
+  assert.equal(f.notes[0].url, `/c/${code}`);
 
   const result = await f.call('GET', `/${code}/result`, null, chidi);
   assert.equal(result.status, 200);
@@ -287,4 +294,12 @@ test('admin growth numbers and changing a bonus', async t => {
   const changed = await (await put(oid(2), 0)).json();
   assert.equal(changed.tutorBonus, 0);
   assert.equal(User.docs[1].tutorBonus, 0);
+});
+
+test('challenge notification wording', () => {
+  const { challengeMessage } = require('../utils/challenges');
+  const base = { takerName: 'Chidi Okafor', total: 10, creatorTotal: 10, topic: 'Inguinal Hernia', code: 'ABCDE' };
+  assert.equal(challengeMessage({ ...base, score: 9, creatorScore: 8 }).title, '⚔️ Chidi beat your challenge');
+  assert.equal(challengeMessage({ ...base, score: 6, creatorScore: 8 }).title, '🏆 You beat Chidi');
+  assert.equal(challengeMessage({ ...base, score: 8, creatorScore: 8 }).title, '🤝 Chidi drew with you');
 });
