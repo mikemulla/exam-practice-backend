@@ -454,18 +454,32 @@ function createAdminRouter({
   const cleanDraft = (body) => {
     const subject = String(body?.subject || "").trim().slice(0, 150);
     const message = String(body?.message || "").trim().slice(0, 5000);
+    const rawImg = String(body?.imageUrl || "").trim().slice(0, 1000);
+    let imageUrl = "";
+    if (rawImg) {
+      try {
+        const u = new URL(rawImg);
+        if (u.protocol !== "https:" && u.protocol !== "http:") {
+          throw new Error("bad proto");
+        }
+        imageUrl = u.href;
+      } catch {
+        throw Object.assign(new Error("Image URL must be a valid https:// link."), { status: 400 });
+      }
+    }
+    const imageAlt = String(body?.imageAlt || "").trim().slice(0, 160);
     if (!subject || !message) throw Object.assign(new Error("Write a subject and a message."), { status: 400 });
-    return { subject, message };
+    return { subject, message, imageUrl, imageAlt };
   };
 
   router.post("/check-in/preview", async (req, res) => {
     try {
-      const { subject, message } = cleanDraft(req.body);
+      const { subject, message, imageUrl, imageAlt } = cleanDraft(req.body);
       if (!isObjectId(req.body?.userId)) return res.status(400).json({ message: "Choose a student" });
       const [row] = await loadForEmail([req.body.userId]);
       if (!row) return res.status(404).json({ message: "Student not found" });
-      const out = renderCheckIn({ subject, message, vars: varsFor(row.user, row.results, now()), userId: row.user._id });
-      res.json({ to: row.user.email, subject: out.subject, message: out.message, emailsOff: row.user.weeklyDigest === false });
+      const out = renderCheckIn({ subject, message, imageUrl, imageAlt, vars: varsFor(row.user, row.results, now()), userId: row.user._id });
+      res.json({ to: row.user.email, subject: out.subject, message: out.message, imageUrl: out.imageUrl, emailsOff: row.user.weeklyDigest === false });
     } catch (error) {
       res.status(error.status || 500).json({ message: error.status ? error.message : "Couldn't build the preview" });
     }
@@ -473,7 +487,7 @@ function createAdminRouter({
 
   router.post("/check-in/send", async (req, res) => {
     try {
-      const { subject, message } = cleanDraft(req.body);
+      const { subject, message, imageUrl, imageAlt } = cleanDraft(req.body);
       const ids = [...new Set((Array.isArray(req.body?.userIds) ? req.body.userIds : []).filter(isObjectId))];
       if (!ids.length) return res.status(400).json({ message: "Choose at least one student" });
       if (ids.length > MAX_CHECKIN_BATCH) return res.status(400).json({ message: `Send to at most ${MAX_CHECKIN_BATCH} students at a time` });
@@ -484,7 +498,7 @@ function createAdminRouter({
       for (const { user, results } of rows) {
         if (user.weeklyDigest === false) { out.skippedEmailsOff += 1; continue; }
         if (user.lastCheckInAt && t.getTime() - new Date(user.lastCheckInAt).getTime() < CHECKIN_GAP_MS) { out.skippedRecent += 1; continue; }
-        const mail = renderCheckIn({ subject, message, vars: varsFor(user, results, t), userId: user._id });
+        const mail = renderCheckIn({ subject, message, imageUrl, imageAlt, vars: varsFor(user, results, t), userId: user._id });
         try {
           await sendEmail({ to: user.email, subject: mail.subject, html: mail.html, text: mail.text });
           await User.updateOne({ _id: user._id }, { $set: { lastCheckInAt: t } });

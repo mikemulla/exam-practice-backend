@@ -74,21 +74,39 @@ function varsFor(user, results, now = new Date()) {
   };
 }
 
-function renderCheckIn({ subject, message, vars, userId }) {
+function sanitizeImageUrl(raw) {
+  const s = String(raw || "").trim().slice(0, 1000);
+  if (!s) return "";
+  try {
+    const u = new URL(s);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return "";
+    return u.href;
+  } catch {
+    return "";
+  }
+}
+
+function renderCheckIn({ subject, message, imageUrl = "", imageAlt = "", vars, userId }) {
   const base = appUrl();
   const unsub = `${base}/email-preferences?token=${encodeURIComponent(unsubscribeToken(userId))}`;
   const finalSubject = fill(subject, vars).slice(0, 150);
   const body = fill(message, vars).trim();
+  const safeImageUrl = sanitizeImageUrl(imageUrl);
+  const safeAlt = esc(String(imageAlt || "Bambo update").trim().slice(0, 160) || "Bambo update");
+  const imageRow = safeImageUrl
+    ? `<tr><td style="padding:0;background:#0b1224"><a href="${esc(base)}/user-dashboard" style="display:block;text-decoration:none"><img src="${esc(safeImageUrl)}" alt="${safeAlt}" width="560" style="display:block;width:100%;max-width:560px;height:auto;border:0;outline:none" /></a></td></tr>`
+    : "";
   const paras = body.split(/\n\s*\n/).map((p) => `<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:#334155">${esc(p).replace(/\n/g, "<br>")}</p>`).join("");
   const html = `<!doctype html><html><body style="margin:0;padding:0;background:#F6F7F9;font-family:Inter,Segoe UI,Arial,sans-serif;color:#0F172A">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#F6F7F9;padding:24px 12px"><tr><td align="center">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #E5E7EB">
 <tr><td style="background:#0E3D6E;padding:18px 24px"><span style="display:inline-block;width:32px;height:32px;line-height:32px;text-align:center;border-radius:9px;background:#185FA5;color:#fff;font-weight:800">B</span><span style="color:#fff;font-weight:700;font-size:17px;margin-left:10px;vertical-align:middle">A note from Bambo</span></td></tr>
+${imageRow}
 <tr><td style="padding:24px">${paras}<p style="margin:18px 0 0"><a href="${esc(base)}/user-dashboard" style="display:inline-block;background:#185FA5;color:#ffffff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px;font-size:15px">Open Bambo</a></p></td></tr>
 <tr><td style="padding:16px 24px;border-top:1px solid #E5E7EB;font-size:12px;line-height:1.6;color:#64748B">You get this because you have a Bambo account. <a href="${esc(unsub)}" style="color:#64748B">Turn off Bambo emails</a>.</td></tr>
 </table></td></tr></table></body></html>`;
   const text = `${body}\n\nOpen Bambo: ${base}/user-dashboard\n\nTurn off Bambo emails: ${unsub}`;
-  return { subject: finalSubject, html, text, message: body };
+  return { subject: finalSubject, html, text, message: body, imageUrl: safeImageUrl };
 }
 
-module.exports = { TEMPLATES, PLACEHOLDERS, fill, varsFor, renderCheckIn };
+module.exports = { TEMPLATES, PLACEHOLDERS, fill, varsFor, renderCheckIn, sanitizeImageUrl };

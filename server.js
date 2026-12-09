@@ -266,6 +266,7 @@ app.use("/api/topics", topicRoutes);
 
 app.use("/api/questions", questionRoutes);
 app.use("/api/question-images", require("./routes/questionImageRoutes").createDefaultQuestionImageRouter());
+app.use("/api/check-in-images", require("./routes/checkInImageRoutes").createDefaultCheckInImageRouter());
 
 app.use("/api/requests", requestRoutes);
 
