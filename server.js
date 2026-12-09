@@ -293,6 +293,8 @@ const activityHook = createActivityHook({
   UserActivityDay: require("./models/UserActivityDay"),
 });
 if (process.env.NODE_ENV !== "test") setUserActivityHook(activityHook);
+// Invites and challenges for admins (mounted before /api/admin so it isn't caught there).
+app.use("/api/admin/growth", require("./routes/adminGrowthRoutes").createDefaultAdminGrowthRouter());
 app.use("/api/admin", createDefaultAdminRouter({ forgetSession: activityHook.forget }));
 
 app.use("/api/me", createSessionRouter({ User: require("./models/User") }));

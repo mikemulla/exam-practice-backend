@@ -244,3 +244,47 @@ test('the after-result step adds to the submit response and never loses a result
   assert.ok(done2.body.resultId);
   assert.equal(results.length, 2);
 });
+
+test('admin growth numbers and changing a bonus', async t => {
+  const { createAdminGrowthRouter } = require('../routes/adminGrowthRoutes');
+  const at = new Date('2026-12-09T12:00:00Z');
+  const User = collection([
+    { _id: oid(1), fullName: 'Ada Obi', email: 'ada@x.com', level: 500, tutorBonus: 40, invitedBy: null },
+    { _id: oid(2), fullName: 'Chidi Okafor', email: 'c@x.com', level: 500, tutorBonus: 20, invitedBy: oid(1), inviteRewardedAt: new Date('2026-12-08T10:00:00Z'), createdAt: new Date('2026-12-08T09:00:00Z') },
+    { _id: oid(3), fullName: 'Tolu Bello', email: 't@x.com', level: 500, tutorBonus: 0, invitedBy: oid(1), inviteRewardedAt: null, createdAt: new Date('2026-11-01T09:00:00Z') },
+  ]);
+  User.aggregate = async () => [{ total: 60, people: 2 }];
+  const Challenge = collection([
+    { _id: oid(70), code: '7KQ2X', creatorName: 'Ada Obi', subjectName: 'Surgery', topicName: 'Hernia', score: 7, total: 10,
+      createdAt: new Date('2026-12-09T08:00:00Z'), expiresAt: new Date('2026-12-11T08:00:00Z'),
+      attempts: [{ name: 'Chidi O.', score: 8, total: 10, at: new Date('2026-12-09T09:00:00Z') }] },
+  ]);
+  Challenge.find = filter => { const p = Promise.resolve(clone(Challenge.docs)); p.select = () => p; p.sort = () => p; p.limit = () => p; p.lean = () => p; return p; };
+  const app = express(); app.use(express.json());
+  app.use('/api/admin/growth', createAdminGrowthRouter({ User, Challenge, now: () => at }));
+  const server = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+  t.after(() => new Promise(r => server.close(r)));
+  const base = `http://127.0.0.1:${server.address().port}/api/admin/growth`;
+  const admin = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + jwt.sign({ role: 'admin' }, process.env.JWT_SECRET) };
+  assert.equal((await fetch(base)).status, 401);
+  const student = { Authorization: 'Bearer ' + jwt.sign({ userId: oid(1), role: 'user' }, process.env.JWT_SECRET) };
+  assert.equal((await fetch(base, { headers: student })).status, 403);
+  const body = await (await fetch(base, { headers: admin })).json();
+  assert.equal(body.totals.invitedJoined, 2);
+  assert.equal(body.totals.invitedFirstTest, 1);
+  assert.equal(body.totals.joinedLast7, 1);
+  assert.equal(body.totals.challengesSent30, 1);
+  assert.equal(body.totals.challengeAttempts30, 1);
+  assert.equal(body.totals.bonusOutstanding, 60);
+  assert.deepEqual(body.inviters.map(i => [i.name, i.joined, i.firstTest, i.bonusEarned]), [['Ada Obi', 2, 1, 20]]);
+  assert.equal(body.recent[0].inviterName, 'Ada Obi');
+  assert.deepEqual(body.days[0], { day: '2026-12-09', sent: 1, taken: 1 });
+  assert.equal(body.topChallenges[0].bestTaker, 'Chidi O.');
+  const put = (id, v) => fetch(`${base}/bonus/${id}`, { method: 'PUT', headers: admin, body: JSON.stringify({ tutorBonus: v }) });
+  assert.equal((await put(oid(2), -1)).status, 400);
+  assert.equal((await put(oid(2), 5000)).status, 400);
+  assert.equal((await put(oid(9), 0)).status, 404);
+  const changed = await (await put(oid(2), 0)).json();
+  assert.equal(changed.tutorBonus, 0);
+  assert.equal(User.docs[1].tutorBonus, 0);
+});
