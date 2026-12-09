@@ -38,7 +38,7 @@ const testResultSchema = new mongoose.Schema(
     },
     mode: {
       type: String,
-      enum: ["subject", "topic", "random", "retry", "mistakes", "review"],
+      enum: ["subject", "topic", "random", "retry", "mistakes", "review", "challenge"],
       default: "subject",
     },
     submissionId: { type: String },

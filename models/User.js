@@ -51,6 +51,14 @@ const userSchema = new mongoose.Schema(
     loginCount: { type: Number, default: 0 },
     // Logins issued before this time stop working ("log out of all devices").
     sessionsRevokedAt: { type: Date, default: null },
+    // Invite links (bamboapp.me/join/<inviteCode>). When an invited student finishes their
+    // first test, both students get bonus AI tutor questions (see utils/invites.js).
+    // No default for inviteCode: the unique index skips students who don't have one yet.
+    inviteCode: { type: String, unique: true, sparse: true, uppercase: true, trim: true },
+    invitedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null, index: true },
+    inviteRewardedAt: { type: Date, default: null },
+    // Extra AI tutor questions, used after the daily allowance runs out. They don't expire.
+    tutorBonus: { type: Number, default: 0, min: 0 },
     // Last personal check-in / reminder email an admin sent.
     lastCheckInAt: { type: Date, default: null },
     resetPasswordToken: {

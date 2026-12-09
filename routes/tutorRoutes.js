@@ -2,12 +2,13 @@ const express = require("express");
 const mongoose = require("mongoose");
 const TestResult = require("../models/TestResult");
 const TutorConversation = require("../models/TutorConversation");
+const User = require("../models/User");
 const { verifyUserToken } = require("../middleware/authMiddleware");
 const { problem, sourceFor, initialTurn, publicConversation, generateTutorTurn } = require("../utils/tutor");
 const { reserveTutorQuota } = require("../utils/tutorQuota");
 
 function createTutorRouter({ Result = TestResult, Conversation = TutorConversation,
-  authenticate = verifyUserToken, generate = generateTutorTurn, reserve = reserveTutorQuota } = {}) {
+  authenticate = verifyUserToken, generate = generateTutorTurn, reserve = (userId) => reserveTutorQuota(userId, new Date(), undefined, User) } = {}) {
   const router = express.Router();
   router.use(authenticate);
   async function context(req) {
@@ -87,7 +88,10 @@ function createTutorRouter({ Result = TestResult, Conversation = TutorConversati
 }
 function respond(error, res) {
   if (error.retryAfter) res.set("Retry-After", String(error.retryAfter));
-  res.status(error.status || 500).json({ message: error.status ? error.message : "The tutor could not save your conversation. Please try again." });
+  res.status(error.status || 500).json({
+    message: error.status ? error.message : "The tutor could not save your conversation. Please try again.",
+    ...(error.reason ? { reason: error.reason } : {}),
+  });
 }
 module.exports = createTutorRouter();
 module.exports.createTutorRouter = createTutorRouter;

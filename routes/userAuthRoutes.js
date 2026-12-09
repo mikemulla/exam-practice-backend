@@ -29,6 +29,7 @@ const router = express.Router();
 const UserLogin = require("../models/UserLogin");
 const { levelChangeCheck } = require("../utils/levelAccess");
 const { deviceFrom } = require("../utils/activity");
+const { cleanCode } = require("../utils/invites");
 
 // Remember each sign-in for the admin Students page. Never blocks the login.
 async function recordLogin(userId, req) {
@@ -195,12 +196,22 @@ router.post("/signup", authLimiter, signupValidation, async (req, res) => {
 
     const hashedPassword = await bcrypt.hash(password, 12);
 
+    // Signed up from a classmate's invite or challenge link? Remember who invited them.
+    // A wrong or unknown code never stops the signup.
+    let invitedBy = null;
+    const inviteCode = cleanCode(req.body.inviteCode);
+    if (inviteCode) {
+      const inviter = await User.findOne({ inviteCode }).select("_id").catch(() => null);
+      if (inviter) invitedBy = inviter._id;
+    }
+
     const user = await User.create({
       fullName: fullName.trim(),
       email,
       password: hashedPassword,
       courseId,
       level: Number(level),
+      invitedBy,
     });
 
     const token = jwt.sign(

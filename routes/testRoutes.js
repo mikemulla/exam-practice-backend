@@ -13,7 +13,7 @@ const SESSION_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const MAX_ANSWERS = 2000;
 const MAX_MISTAKE_QUESTIONS = 100;
 const RESUME_AFTER_TIMEOUT_MS = 6 * 60 * 60 * 1000; // offer to submit timed-out tests for 6 hours
-const NO_COUNT_MODES = ["retry", "mistakes", "review"]; // practice that never counts for the leaderboard
+const NO_COUNT_MODES = ["retry", "mistakes", "review", "challenge"]; // never counts for the leaderboard
 
 const isObjectId = (value) =>
   typeof value === "string" && /^[a-fA-F0-9]{24}$/.test(value);
@@ -96,9 +96,35 @@ function reviewPayload(graded) {
   }));
 }
 
+// The questions stored in a new test session (answers stay on the server).
+// Library pictures: questions that share one get the same opaque key (never the name,
+// which could give the answer away), and names whose picture was removed are skipped.
+const QUESTION_FIELDS = "questionText options correctAnswer explanation imageSize imageContentType imageName";
+async function sessionQuestions(chosen, { QuestionImage = null, random = crypto.randomInt } = {}) {
+  const libraryNames = [...new Set(chosen.map((q) => q.imageName).filter(Boolean))];
+  const libraryKeys = new Map();
+  if (QuestionImage && libraryNames.length) {
+    const found = await QuestionImage.find({ name: { $in: libraryNames } }).select("_id name").lean();
+    for (const image of found) libraryKeys.set(image.name, String(image._id));
+  }
+  const ownPicture = (q) => Boolean(q.imageSize || q.imageContentType);
+  return chosen.map((q) => ({
+    questionId: q._id,
+    questionText: q.questionText,
+    options: shuffle(q.options || [], random),
+    correctAnswer: q.correctAnswer,
+    explanation: q.explanation,
+    hasImage: ownPicture(q) || libraryKeys.has(q.imageName),
+    imageKey: !ownPicture(q) && libraryKeys.has(q.imageName) ? libraryKeys.get(q.imageName) : undefined,
+  }));
+}
+
 function createTestRouter(deps) {
   const {
     User, Subject, Topic, Question, TestSession, TestResult, unlockBadges, QuestionImage = null,
+    // Optional: runs after a result is saved (invite rewards, challenge scores). Its return
+    // value is added to the submit response. A failure here never loses the student's result.
+    afterResult = null,
     now = () => new Date(),
     random = crypto.randomInt,
   } = deps;
@@ -180,7 +206,7 @@ function createTestRouter(deps) {
         ? { _id: { $in: retryIds }, subjectId: subject._id }
         : topic ? { topicId: topic._id } : { subjectId: subject._id };
       const docs = await Question.find(query)
-        .select("questionText options correctAnswer explanation imageSize imageContentType imageName")
+        .select(QUESTION_FIELDS)
         .lean();
       const unique = Array.from(new Map(docs.map((q) => [String(q._id), q])).values());
       if (unique.length === 0) throw httpError(404, "There are no questions in this test yet.");
@@ -195,16 +221,6 @@ function createTestRouter(deps) {
         chosen = chosen.slice(0, limit);
       }
 
-      // Library pictures: give questions that share one the same opaque key (never the name,
-      // which could give the answer away), and skip names whose picture was removed.
-      const libraryNames = [...new Set(chosen.map((q) => q.imageName).filter(Boolean))];
-      const libraryKeys = new Map();
-      if (QuestionImage && libraryNames.length) {
-        const found = await QuestionImage.find({ name: { $in: libraryNames } }).select("_id name").lean();
-        for (const image of found) libraryKeys.set(image.name, String(image._id));
-      }
-      const ownPicture = (q) => Boolean(q.imageSize || q.imageContentType);
-
       const startedAt = now();
       const session = await TestSession.create({
         userId: req.userId,
@@ -214,15 +230,7 @@ function createTestRouter(deps) {
         duration: Number(subject.duration) > 0 ? Number(subject.duration) : DEFAULT_DURATION_SECONDS,
         startedAt,
         expiresAt: new Date(startedAt.getTime() + SESSION_LIFETIME_MS),
-        questions: chosen.map((q) => ({
-          questionId: q._id,
-          questionText: q.questionText,
-          options: shuffle(q.options || [], random),
-          correctAnswer: q.correctAnswer,
-          explanation: q.explanation,
-          hasImage: ownPicture(q) || libraryKeys.has(q.imageName),
-          imageKey: !ownPicture(q) && libraryKeys.has(q.imageName) ? libraryKeys.get(q.imageName) : undefined,
-        })),
+        questions: await sessionQuestions(chosen, { QuestionImage, random }),
       });
 
       res.status(201).json({
@@ -537,7 +545,17 @@ function createTestRouter(deps) {
         }
       }
 
+      let extra = {};
+      if (!stopped && resultId && afterResult) {
+        try {
+          extra = (await afterResult({ userId: req.userId, session, resultId, score, total, graded, at: submittedAt })) || {};
+        } catch (error) {
+          console.error("After-result step failed:", error);
+        }
+      }
+
       res.status(stopped ? 200 : 201).json({
+        ...extra,
         score,
         total,
         timeTaken,
@@ -568,7 +586,12 @@ function createDefaultTestRouter() {
     TestResult: require("../models/TestResult"),
     QuestionImage: require("../models/QuestionImage"),
     unlockBadges: require("../utils/badges").unlockBadges,
+    afterResult: require("../utils/challenges").createAfterResult({
+      User: require("../models/User"),
+      Badge: require("../models/Badge"),
+      Challenge: require("../models/Challenge"),
+    }),
   });
 }
 
-module.exports = { createTestRouter, createDefaultTestRouter, gradeSession };
+module.exports = { createTestRouter, createDefaultTestRouter, gradeSession, sessionQuestions, publicQuestion, QUESTION_FIELDS, SESSION_LIFETIME_MS };

@@ -22,7 +22,9 @@ const testSessionSchema = new mongoose.Schema(
     userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
     subjectId: { type: mongoose.Schema.Types.ObjectId, ref: "Subject", required: true },
     topicId: { type: mongoose.Schema.Types.ObjectId, ref: "Topic", default: null },
-    mode: { type: String, enum: ["subject", "topic", "random", "retry", "mistakes", "review"], required: true },
+    mode: { type: String, enum: ["subject", "topic", "random", "retry", "mistakes", "review", "challenge"], required: true },
+    // Set when the student is answering a classmate's challenge (same questions, same order).
+    challengeId: { type: mongoose.Schema.Types.ObjectId, ref: "Challenge", default: null },
     duration: { type: Number, required: true }, // seconds allowed for the test
     questions: { type: [sessionQuestionSchema], default: [] },
     startedAt: { type: Date, required: true, default: Date.now },
