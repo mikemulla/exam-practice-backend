@@ -1,0 +1,240 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const express = require('express');
+const jwt = require('jsonwebtoken');
+const { createClerkingRouter } = require('../routes/clerkingRoutes');
+const { factList, patientInstructions, validatePatientReply } = require('../clerking/ai');
+const library = require('../clerking');
+
+process.env.JWT_SECRET = 'isolated-clerking-test-secret';
+const oid = n => String(n).padStart(24, '0');
+const clone = v => structuredClone(v);
+
+// Minimal in-memory stand-in for the ClerkingSession model.
+function sessions() {
+  const docs = [];
+  const matches = (d, f) => Object.entries(f).every(([k, v]) => {
+    if (v && typeof v === 'object' && '$gte' in v) return new Date(d[k]) >= new Date(v.$gte);
+    if (v && typeof v === 'object' && '$lt' in v) return new Date(d[k]) < new Date(v.$lt);
+    if (v === null) return d[k] == null;
+    return String(d[k]) === String(v);
+  });
+  const chain = v => { const p = Promise.resolve(v); p.select = () => chain(v); p.sort = () => chain(v); p.limit = () => chain(v); p.lean = () => chain(v); return p; };
+  return {
+    docs,
+    find: f => chain(clone(docs.filter(d => matches(d, f)))),
+    findOne: async f => { const d = docs.filter(x => matches(x, f)).sort((a, b) => b.startedAt - a.startedAt)[0]; return d ? clone(d) : null; },
+    async create(doc) { const d = { _id: oid(5000 + docs.length), status: 'clerking', mode: 'guided', covered: [], examined: [], requested: [], events: [], aiCalls: 0, busyUntil: new Date(0), ...clone(doc) }; docs.push(d); return clone(d); },
+    async findOneAndUpdate(f, u) {
+      const d = docs.find(x => matches(x, f)); if (!d) return null;
+      Object.assign(d, clone(u.$set || {}));
+      for (const [k, v] of Object.entries(u.$push || {})) d[k].push(...clone(v.$each || [v]));
+      for (const [k, v] of Object.entries(u.$addToSet || {})) for (const x of (v.$each || [v])) if (!d[k].includes(x)) d[k].push(x);
+      for (const [k, v] of Object.entries(u.$inc || {})) d[k] = (d[k] || 0) + v;
+      return clone(d);
+    },
+    async updateOne(f, u) { const d = docs.find(x => matches(x, f)); if (d) Object.assign(d, clone(u.$set || {})); return {}; },
+  };
+}
+
+async function fixture(t, { level = 400, reserveCase } = {}) {
+  const S = sessions();
+  const calls = [];
+  let reserved = 0;
+  const app = express(); app.use(express.json());
+  app.use('/api/clerking', createClerkingRouter({
+    User: { findById: () => ({ select: () => ({ lean: async () => ({ _id: oid(1), level }) }) }) },
+    ClerkingSession: S,
+    generate: async ({ c, language, turns }) => { calls.push({ c: c.id, language, last: turns.at(-1) }); return { reply: 'Since Monday, doctor.', covered: [0, 3] }; },
+    reserveCase: reserveCase || (async () => { reserved += 1; }),
+    reserveMessage: async () => {},
+    casesLeftToday: async () => 2,
+  }));
+  const server = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+  t.after(() => new Promise(r => server.close(r)));
+  const base = `http://127.0.0.1:${server.address().port}/api/clerking`;
+  const call = async (method, path, body, user = oid(1)) => {
+    const r = await fetch(base + path, { method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + jwt.sign({ userId: user, role: 'user' }, process.env.JWT_SECRET) }, body: body ? JSON.stringify(body) : undefined });
+    return { status: r.status, body: await r.json() };
+  };
+  return { call, S, calls, reservedCount: () => reserved };
+}
+
+test('the patient prompt keeps to the facts and the reply is checked', () => {
+  const c = library.getCase('med-01');
+  const facts = factList(c);
+  assert.equal(facts[0].section, 'biodata');
+  const prompt = patientInstructions(c, 'pidgin');
+  assert.match(prompt, /Never invent a new symptom/);
+  assert.match(prompt, /Pidgin/);
+  assert.equal(prompt.includes(c.answer.diagnosis), false, 'the diagnosis is never given to the patient');
+  assert.deepEqual(validatePatientReply({ reply: ' No o. ', covered: [1, 1, 99, -1, 'x'] }, facts.length), { reply: 'No o.', covered: [1] });
+  assert.throws(() => validatePatientReply({ reply: '' }, 5), /didn't answer/);
+});
+
+test('case picker by level, starting, resuming, asking, examining and requesting tests', async t => {
+  const f = await fixture(t);
+  const picker = await f.call('GET', '/cases');
+  assert.equal(picker.status, 200);
+  const open400 = (posting) => library.CASES.filter(c => c.posting === posting && Math.min(...c.levels) <= 400).length;
+  assert.deepEqual(picker.body.main.map(p => [p.posting, p.cases.length]), [['medicine', open400('medicine')], ['surgery', open400('surgery')]]);
+  assert.ok(picker.body.main[0].cases.some(c => c.id === 'med-01'));
+  assert.ok(!picker.body.main[0].cases.some(c => c.id === 'med-02'), 'final-year cases stay hidden at 400L');
+  assert.equal(JSON.stringify(picker.body).includes('checklist'), false);
+  assert.equal(picker.body.consultants.length, 2);
+
+  assert.equal((await f.call('POST', '/sessions', { caseId: 'med-02' })).body.reason, 'level', '600L case is closed at 400L');
+  assert.equal((await f.call('POST', '/sessions', { caseId: 'nope' })).status, 404);
+
+  const started = await f.call('POST', '/sessions', { caseId: 'med-01', language: 'pidgin' });
+  assert.equal(started.status, 201);
+  const id = started.body.id;
+  assert.match(started.body.turns[0].text, /breath dey cut/);
+  assert.ok(started.body.progress.every(p => !p.done));
+  assert.ok(started.body.systems.some(s => s.key === 'cvs' && s.label === 'Cardiovascular'));
+  for (const key of ['answer', 'checklist', 'investigations', 'history']) assert.equal(key in started.body.case, false);
+  const again = await f.call('POST', '/sessions', { caseId: 'med-01', language: 'english' });
+  assert.equal(again.body.id, id, 'reopening carries on with the same patient');
+  assert.equal(f.reservedCount(), 1, 'carrying on does not use another case');
+
+  assert.equal((await f.call('POST', `/sessions/${id}/messages`, { text: '' })).status, 400);
+  const asked = await f.call('POST', `/sessions/${id}/messages`, { text: 'When did the breathlessness start?' });
+  assert.equal(asked.status, 200);
+  assert.deepEqual(f.calls[0], { c: 'med-01', language: 'pidgin', last: { role: 'student', text: 'When did the breathlessness start?' } });
+  assert.deepEqual(asked.body.turns.slice(-2).map(x => x.role), ['student', 'patient']);
+  const done = Object.fromEntries(asked.body.progress.map(p => [p.key, p.done]));
+  assert.equal(done.biodata, true);
+  assert.equal(done.hpc, true);
+  assert.equal(done.drugs, false);
+
+  const exam = await f.call('POST', `/sessions/${id}/examine`, { system: 'cvs' });
+  assert.match(exam.body.finding.text, /JVP raised/);
+  assert.equal(exam.body.findings.length, 1);
+  assert.equal((await f.call('POST', `/sessions/${id}/examine`, { system: 'pelvic' })).status, 400);
+
+  const tests = await f.call('POST', `/sessions/${id}/investigations`, { request: 'FBC and a chest xray please' });
+  assert.deepEqual(tests.body.matched.map(m => m.test), ['Full blood count', 'Chest X-ray']);
+  const none = await f.call('POST', `/sessions/${id}/investigations`, { request: 'serum ferritin' });
+  assert.equal(none.body.matched.length, 0);
+  assert.match(none.body.note, /isn't available/);
+  assert.equal(none.body.results.length, 2, 'earlier results stay on the session');
+
+  assert.equal((await f.call('GET', `/sessions/${id}`, null, oid(2))).status, 404, 'other students cannot open it');
+});
+
+test('the daily case limit and level rules', async t => {
+  const limited = await fixture(t, { reserveCase: async () => { throw Object.assign(new Error('You have started 2 cases today.'), { status: 429, reason: 'daily_cases' }); } });
+  const r = await limited.call('POST', '/sessions', { caseId: 'med-01' });
+  assert.equal(r.status, 429);
+  assert.equal(r.body.reason, 'daily_cases');
+  const pre = await fixture(t, { level: 300 });
+  const picker = await pre.call('GET', '/cases');
+  assert.deepEqual(picker.body.main, []);
+  assert.equal((await pre.call('POST', '/sessions', { caseId: 'med-01' })).body.reason, 'level');
+});
+
+test('marking: the server clamps marks and adds up the score', () => {
+  const { scoreMarking, markerInstructions } = require('../clerking/marking');
+  const c = library.getCase('med-01');
+  const m = scoreMarking(c, { items: [{ id: 'orthopnoea', awarded: 2 }, { id: 'drugs', awarded: 99 }, { id: 'pnd', awarded: -4 }, { id: 'made-up', awarded: 50 }, { id: 'dd-hhd', awarded: 6 }], feedback: 'Sit down.', missed: ['Salt intake'], viva: 'Define heart failure.' });
+  assert.equal(m.items.find(i => i.id === 'drugs').awarded, 3, 'capped at the item points');
+  assert.equal(m.items.find(i => i.id === 'pnd').awarded, 0);
+  assert.equal(m.total, 11);
+  assert.equal(m.sections.find(s => s.key === 'history').score, 5);
+  assert.equal(m.sections.find(s => s.key === 'differentials').score, 6);
+  const strict = markerInstructions(c, library.CONSULTANTS.thunder);
+  assert.match(strict, /Thunder/);
+  assert.match(strict, /never the student's tribe/i);
+  assert.match(strict, /same way whatever your personality/);
+});
+
+test('presenting to a consultant marks the case once and reveals the answer', async t => {
+  const S = sessions();
+  const app = express(); app.use(express.json());
+  let seen = null;
+  app.use('/api/clerking', createClerkingRouter({
+    User: { findById: () => ({ select: () => ({ lean: async () => ({ _id: oid(1), level: 600 }) }) }) },
+    ClerkingSession: S,
+    generate: async () => ({ reply: 'Yes.', covered: [] }),
+    mark: async ({ c, consultantId, presentation }) => { seen = { consultantId, presentation }; return require('../clerking/marking').scoreMarking(c, { items: c.checklist.map(i => ({ id: i.id, awarded: i.points })), feedback: 'Hmm. Not bad.', missed: [], viva: 'Define heart failure.' }); },
+    reserveCase: async () => {}, reserveMessage: async () => {}, casesLeftToday: async () => 1,
+  }));
+  const server = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+  t.after(() => new Promise(r => server.close(r)));
+  const base = `http://127.0.0.1:${server.address().port}/api/clerking`;
+  const h = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + jwt.sign({ userId: oid(1), role: 'user' }, process.env.JWT_SECRET) };
+  const call = async (m, p, b) => { const r = await fetch(base + p, { method: m, headers: h, body: b ? JSON.stringify(b) : undefined }); return { status: r.status, body: await r.json() }; };
+  const { body: s } = await call('POST', '/sessions', { caseId: 'med-01' });
+  assert.equal(s.result, null);
+  assert.equal((await call('POST', `/sessions/${s.id}/present`, { consultant: 'nobody', summary: 'x'.repeat(30) })).status, 400);
+  assert.equal((await call('POST', `/sessions/${s.id}/present`, { consultant: 'thunder', summary: 'short' })).status, 400);
+  const marked = await call('POST', `/sessions/${s.id}/present`, { consultant: 'thunder', summary: '58-year-old hypertensive man off treatment with orthopnoea and PND.', differentials: 'Hypertensive heart disease in CCF; DCM', investigations: 'ECG, echo', management: 'Furosemide, lisinopril' });
+  assert.equal(marked.status, 200);
+  assert.equal(seen.consultantId, 'thunder');
+  assert.equal(marked.body.status, 'marked');
+  assert.equal(marked.body.result.score, 100);
+  assert.equal(marked.body.result.consultant.nickname, 'Thunder');
+  assert.match(marked.body.result.answer.diagnosis, /Hypertensive heart disease/);
+  assert.equal(marked.body.result.sections.length, 6);
+  assert.equal((await call('POST', `/sessions/${s.id}/present`, { consultant: 'ngozi', summary: 'y'.repeat(30) })).body.reason, 'presented', 'marked once');
+  assert.equal((await call('POST', `/sessions/${s.id}/messages`, { text: 'hello' })).body.reason, 'presented');
+  const picker = await call('GET', '/cases');
+  assert.equal(picker.body.main[0].cases.find(c => c.id === 'med-01').best, 100);
+});
+
+
+test('guided/blind mode, findings in the chat in order, viva reply and the dashboard summary', async t => {
+  const S = sessions();
+  const app = express(); app.use(express.json());
+  let vivaCalls = 0;
+  app.use('/api/clerking', createClerkingRouter({
+    User: { findById: () => ({ select: () => ({ lean: async () => ({ _id: oid(1), level: 600 }) }) }) },
+    ClerkingSession: S,
+    generate: async () => ({ reply: 'Yes doctor.', covered: [] }),
+    mark: async ({ c }) => require('../clerking/marking').scoreMarking(c, { items: c.checklist.map(i => ({ id: i.id, awarded: i.points })), feedback: 'Good.', missed: [], viva: 'What does an S3 tell you?' }),
+    viva: async ({ question, answer, consultantId }) => { vivaCalls++; assert.equal(question, 'What does an S3 tell you?'); assert.equal(consultantId, 'ngozi'); return { reply: `Yes, ${answer}. Well done, my dear.`, grade: 'correct' }; },
+    reserveCase: async () => {}, reserveMessage: async () => {}, casesLeftToday: async () => 1,
+  }));
+  const server = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+  t.after(() => new Promise(r => server.close(r)));
+  const base = `http://127.0.0.1:${server.address().port}/api/clerking`;
+  const h = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + jwt.sign({ userId: oid(1), role: 'user' }, process.env.JWT_SECRET) };
+  const call = async (m, p, b) => { const r = await fetch(base + p, { method: m, headers: h, body: b ? JSON.stringify(b) : undefined }); return { status: r.status, body: await r.json() }; };
+
+  assert.deepEqual((await call('GET', '/summary')).body, { casesLeftToday: 1, marked: 0, best: null });
+  const { body: s } = await call('POST', '/sessions', { caseId: 'med-01', mode: 'blind' });
+  assert.equal(s.mode, 'blind');
+  assert.deepEqual(s.events, []);
+  const { body: s2 } = await call('POST', '/sessions', { caseId: 'med-02', mode: 'nonsense' });
+  assert.equal(s2.mode, 'guided', 'unknown modes fall back to guided');
+
+  await call('POST', `/sessions/${s.id}/examine`, { system: 'cvs' });
+  await call('POST', `/sessions/${s.id}/investigations`, { request: 'ECG and CXR' });
+  await call('POST', `/sessions/${s.id}/examine`, { system: 'cvs' }); // again: no second card
+  const lab = await call('POST', `/sessions/${s.id}/investigations`, { request: 'chest x-ray, FBC' });
+  assert.deepEqual(lab.body.events.map(e => `${e.kind}:${e.key}`), ['exam:cvs', 'lab:ECG', 'lab:Chest X-ray', 'lab:Full blood count']);
+  assert.match(lab.body.events[0].text, /JVP/);
+  assert.equal(lab.body.events[0].label, 'Cardiovascular');
+  assert.equal(lab.body.matched.length, 2, 'asking again still shows the result');
+
+  assert.equal((await call('POST', `/sessions/${s.id}/viva`, { answer: 'Volume overload' })).body.reason, 'not_marked');
+  await call('POST', `/sessions/${s.id}/present`, { consultant: 'ngozi', summary: 'A 58-year-old hypertensive man with orthopnoea and PND.' });
+  assert.equal((await call('POST', `/sessions/${s.id}/viva`, { answer: 'x' })).status, 400);
+  const v = await call('POST', `/sessions/${s.id}/viva`, { answer: 'A dilated, failing ventricle' });
+  assert.equal(v.status, 200);
+  assert.equal(v.body.result.vivaReply.grade, 'correct');
+  assert.match(v.body.result.vivaReply.reply, /failing ventricle/);
+  assert.equal((await call('POST', `/sessions/${s.id}/viva`, { answer: 'Again' })).body.reason, 'answered');
+  assert.equal(vivaCalls, 1);
+  assert.deepEqual((await call('GET', '/summary')).body, { casesLeftToday: 1, marked: 1, best: 100 });
+});
+
+test('viva prompt keeps the consultant fair and in character', () => {
+  const { vivaInstructions } = require('../clerking/marking');
+  const c = library.getCase('med-01');
+  const text = vivaInstructions(c, library.CONSULTANTS.thunder);
+  assert.match(text, /Thunder/);
+  assert.match(text, /at most 70 words/);
+  assert.match(text, /same way whatever your personality/);
+  assert.match(text, /never the student's tribe/i);
+});

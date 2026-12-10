@@ -54,4 +54,4 @@ async function tutorAllowance(userId, bonus = 0, now = new Date(), model = Tutor
   return { dailyLimit: daily, leftToday: Math.max(0, daily - Number(used?.count || 0)), bonus: Math.max(0, Number(bonus || 0)) };
 }
 
-module.exports = { reserveTutorQuota, tutorAllowance };
+module.exports = { reserveTutorQuota, tutorAllowance, take };

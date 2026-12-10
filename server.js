@@ -282,6 +282,7 @@ app.use("/api/results", tutorRoutes);
 app.use("/api/tests", createDefaultTestRouter());
 app.use("/api/invites", require("./routes/inviteRoutes").createDefaultInviteRouter());
 app.use("/api/challenges", require("./routes/challengeRoutes").createDefaultChallengeRouter());
+app.use("/api/clerking", require("./routes/clerkingRoutes").createDefaultClerkingRouter());
 
 app.use("/api/leaderboard", createDefaultLeaderboardRouter());
 
