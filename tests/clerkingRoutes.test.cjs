@@ -24,7 +24,7 @@ function sessions() {
     docs,
     find: f => chain(clone(docs.filter(d => matches(d, f)))),
     findOne: async f => { const d = docs.filter(x => matches(x, f)).sort((a, b) => b.startedAt - a.startedAt)[0]; return d ? clone(d) : null; },
-    async create(doc) { const d = { _id: oid(5000 + docs.length), status: 'clerking', mode: 'guided', covered: [], examined: [], requested: [], events: [], aiCalls: 0, busyUntil: new Date(0), ...clone(doc) }; docs.push(d); return clone(d); },
+    async create(doc) { const d = { _id: oid(5000 + docs.length), status: 'clerking', mode: 'guided', covered: [], examined: [], requested: [], events: [], vivaTurns: [], aiCalls: 0, busyUntil: new Date(0), ...clone(doc) }; docs.push(d); return clone(d); },
     async findOneAndUpdate(f, u) {
       const d = docs.find(x => matches(x, f)); if (!d) return null;
       Object.assign(d, clone(u.$set || {}));
@@ -193,7 +193,7 @@ test('guided/blind mode, findings in the chat in order, viva reply and the dashb
     ClerkingSession: S,
     generate: async () => ({ reply: 'Yes doctor.', covered: [] }),
     mark: async ({ c }) => require('../clerking/marking').scoreMarking(c, { items: c.checklist.map(i => ({ id: i.id, awarded: i.points })), feedback: 'Good.', missed: [], viva: 'What does an S3 tell you?' }),
-    viva: async ({ question, answer, consultantId }) => { vivaCalls++; assert.equal(question, 'What does an S3 tell you?'); assert.equal(consultantId, 'ngozi'); return { reply: `Yes, ${answer}. Well done, my dear.`, grade: 'correct' }; },
+    viva: async ({ turns, message, consultantId }) => { vivaCalls++; assert.equal(turns[0].ask, 'What does an S3 tell you?'); assert.equal(consultantId, 'ngozi'); return { reply: `Yes, ${message}. Well done, my dear.`, grade: 'correct', ask: 'Which drugs improve survival?' }; },
     reserveCase: async () => {}, reserveMessage: async () => {}, casesLeftToday: async () => 1,
   }));
   const server = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
@@ -223,9 +223,12 @@ test('guided/blind mode, findings in the chat in order, viva reply and the dashb
   assert.equal((await call('POST', `/sessions/${s.id}/viva`, { answer: 'x' })).status, 400);
   const v = await call('POST', `/sessions/${s.id}/viva`, { answer: 'A dilated, failing ventricle' });
   assert.equal(v.status, 200);
-  assert.equal(v.body.result.vivaReply.grade, 'correct');
+  assert.equal(v.body.result.vivaReply.grade, 'correct', 'pages from before the update still see the first exchange');
   assert.match(v.body.result.vivaReply.reply, /failing ventricle/);
-  assert.equal((await call('POST', `/sessions/${s.id}/viva`, { answer: 'Again' })).body.reason, 'answered');
+  assert.equal(v.body.result.vivaChat.done, false, 'the viva carries on');
+  const ended = await call('POST', `/sessions/${s.id}/viva/end`);
+  assert.equal(ended.body.result.vivaChat.done, true);
+  assert.equal((await call('POST', `/sessions/${s.id}/viva`, { answer: 'Again' })).body.reason, 'viva_over');
   assert.equal(vivaCalls, 1);
   const after = (await call('GET', '/summary')).body;
   assert.deepEqual([after.casesLeftToday, after.marked, after.best], [1, 1, 100]);
@@ -233,13 +236,122 @@ test('guided/blind mode, findings in the chat in order, viva reply and the dashb
 });
 
 test('viva prompt keeps the consultant fair and in character', () => {
-  const { vivaInstructions } = require('../clerking/marking');
+  const { vivaInstructions, cleanVivaTurn } = require('../clerking/marking');
   const c = library.getCase('med-01');
   const text = vivaInstructions(c, library.CONSULTANTS.thunder);
   assert.match(text, /Thunder/);
-  assert.match(text, /at most 70 words/);
+  assert.match(text, /at most 80 words/);
   assert.match(text, /same way whatever your personality/);
   assert.match(text, /never the student's tribe/i);
+  assert.match(text, /never changes their score/);
+  for (const q of c.viva) assert.ok(text.includes(q), 'the case viva questions are there to draw on');
+  // Thunder stays harsh on every turn and is shocked by strange answers; Aunty Ngozi stays gentle.
+  assert.match(text, /Don't get softer as the viva goes on/);
+  assert.match(text, /strict and harsh/);
+  assert.match(text, /Ehn\?! Say that again/);
+  assert.match(text, /never insult the student as a person/);
+  assert.match(text, /Go and read\. Tomorrow I will ask you again\./);
+  const gentle = vivaInstructions(c, library.CONSULTANTS.ngozi);
+  assert.doesNotMatch(gentle, /strict and harsh/);
+  assert.match(gentle, /Oh dear\. No, my dear/);
+  for (const k of Object.keys(library.CONSULTANTS)) assert.ok(library.CONSULTANTS[k].shocked.length >= 3, `${k} has shocked lines`);
+  // The server tidies the AI's turn: known grade, no new question on the final turn, a case question if it forgot one.
+  const opening = [{ role: 'consultant', text: '', ask: c.viva[0] }];
+  assert.deepEqual(cleanVivaTurn(c, opening, { reply: ' Good. ', grade: 'brilliant', ask: '' }, false), { reply: 'Good.', grade: 'partly', ask: c.viva[1] });
+  assert.equal(cleanVivaTurn(c, opening, { reply: 'Go and read.', grade: 'correct', ask: 'One more?' }, true).ask, '');
+  assert.throws(() => cleanVivaTurn(c, opening, { reply: '  ', grade: 'correct', ask: '' }, false), /couldn't reply/);
+});
+
+test('a viva turn sends the conversation to Gemini and reads the reply', async () => {
+  const { vivaTurn } = require('../clerking/marking');
+  const c = library.getCase('med-01');
+  process.env.GEMINI_API_KEY = 'test-key';
+  let sent;
+  const fetchImpl = async (url, opts) => { sent = { url, body: JSON.parse(opts.body) }; return { ok: true, status: 200, json: async () => ({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ reply: 'Correct, my dear.', grade: 'correct', ask: 'Name two causes in Nigeria.' }) }] } }] }) }; };
+  const turns = [{ role: 'consultant', text: '', ask: 'Define heart failure.' }];
+  const out = await vivaTurn({ c, consultantId: 'ngozi', turns, message: 'The heart cannot meet demand', final: false, missed: ['Salt'], fetchImpl });
+  assert.deepEqual(out, { reply: 'Correct, my dear.', grade: 'correct', ask: 'Name two causes in Nigeria.' });
+  const ctx = JSON.parse(sent.body.contents[0].parts[0].text);
+  assert.deepEqual(ctx.conversation, [{ from: 'you', text: 'Define heart failure.' }]);
+  assert.equal(ctx.studentSays, 'The heart cannot meet demand');
+  assert.equal(ctx.final, false);
+  assert.match(sent.body.systemInstruction.parts[0].text, /Aunty Ngozi|Ngozi/);
+  delete process.env.GEMINI_API_KEY;
+});
+
+test('the viva is a conversation: answers, the student asking too, a reply limit and the final turn', async t => {
+  const S = sessions();
+  const app = express(); app.use(express.json());
+  const seen = [];
+  let n = 0;
+  app.use('/api/clerking', createClerkingRouter({
+    User: { findById: () => ({ select: () => ({ lean: async () => ({ _id: oid(1), level: 600 }) }) }) },
+    ClerkingSession: S,
+    generate: async () => ({ reply: 'Yes doctor.', covered: [] }),
+    mark: async ({ c }) => require('../clerking/marking').scoreMarking(c, { items: c.checklist.map(i => ({ id: i.id, awarded: 1 })), feedback: 'Hmm.', missed: ['Salt intake'], viva: 'Define heart failure.' }),
+    viva: async (args) => {
+      seen.push(args); n++;
+      if (args.final) return { reply: 'That will do. Read on ARNIs.', grade: 'correct', ask: '' };
+      if (/\?$/.test(args.message)) return { reply: 'Because the ventricle is stiff.', grade: 'question', ask: `Question ${n + 1}?` };
+      return { reply: `Reply ${n}.`, grade: n === 1 ? 'partly' : 'correct', ask: `Question ${n + 1}?` };
+    },
+    reserveCase: async () => {}, reserveMessage: async () => {}, casesLeftToday: async () => 1,
+  }));
+  const server = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+  t.after(() => new Promise(r => server.close(r)));
+  const base = `http://127.0.0.1:${server.address().port}/api/clerking`;
+  const h = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + jwt.sign({ userId: oid(1), role: 'user' }, process.env.JWT_SECRET) };
+  const call = async (m, p, b) => { const r = await fetch(base + p, { method: m, headers: h, body: b ? JSON.stringify(b) : undefined }); return { status: r.status, body: await r.json() }; };
+
+  const { body: s } = await call('POST', '/sessions', { caseId: 'med-01' });
+  const marked = (await call('POST', `/sessions/${s.id}/present`, { consultant: 'thunder', summary: 'A 58-year-old man with orthopnoea.', differentials: 'Heart failure' })).body;
+  const score = marked.result.score;
+  assert.deepEqual(marked.result.vivaChat, { turns: [{ role: 'consultant', text: '', ask: 'Define heart failure.', grade: null, at: marked.result.vivaChat.turns[0].at }], done: false, left: 4 });
+
+  const r1 = (await call('POST', `/sessions/${s.id}/viva`, { message: 'The heart cannot pump enough' })).body;
+  assert.deepEqual(r1.result.vivaChat.turns.slice(1).map(x => [x.role, x.text, x.ask, x.grade]), [
+    ['student', 'The heart cannot pump enough', '', null],
+    ['consultant', 'Reply 1.', 'Question 2?', 'partly'],
+  ]);
+  assert.equal(r1.result.vivaChat.left, 3);
+  assert.equal(seen[0].final, false);
+  assert.equal(seen[0].turns.length, 1, 'the consultant sees the conversation so far');
+  assert.deepEqual(seen[0].missed, ['Salt intake'], 'and what they missed, to probe');
+  assert.equal(seen[0].presentation.differentials, 'Heart failure');
+
+  const r2 = (await call('POST', `/sessions/${s.id}/viva`, { message: 'Why does he get worse lying flat?' })).body;
+  assert.equal(r2.result.vivaChat.turns.at(-1).grade, 'question', 'the student can ask the consultant too');
+  assert.equal(seen[1].turns.length, 3);
+  await call('POST', `/sessions/${s.id}/viva`, { message: 'ACE inhibitors and beta blockers' });
+  const last = (await call('POST', `/sessions/${s.id}/viva`, { message: 'Spironolactone as well' })).body;
+  assert.equal(seen[3].final, true, 'the fourth reply is the final turn');
+  assert.deepEqual([last.result.vivaChat.done, last.result.vivaChat.left, last.result.vivaChat.turns.at(-1).ask], [true, 0, '']);
+  assert.equal(last.result.vivaChat.turns.length, 9);
+  assert.equal(last.result.score, score, 'the viva never changes the score');
+  assert.equal((await call('POST', `/sessions/${s.id}/viva`, { message: 'One more thing' })).body.reason, 'viva_over');
+  assert.equal(n, 4);
+  assert.equal(S.docs[0].aiCalls, 5, 'marking plus four viva replies');
+
+  // A failed AI call doesn't leave the viva stuck.
+  const { body: s2 } = await call('POST', '/sessions', { caseId: 'med-02' });
+  assert.equal((await call('POST', `/sessions/${s2.id}/present`, { consultant: 'ngozi', summary: 'A 60-year-old woman with a cough.' })).status, 200);
+  const busy = S.docs.find(d => String(d._id) === s2.id);
+  busy.busyUntil = new Date(Date.now() + 60000);
+  assert.equal((await call('POST', `/sessions/${s2.id}/viva`, { message: 'Answer' })).body.reason, 'busy');
+  busy.busyUntil = new Date(0);
+  assert.equal((await call('POST', `/sessions/${s2.id}/viva`, { message: 'x' })).status, 400);
+});
+
+test('older sessions with one viva reply show as a finished conversation', async t => {
+  const f = await fixture(t);
+  const { body: s } = await f.call('POST', '/sessions', { caseId: 'med-01' });
+  const d = f.S.docs[0];
+  Object.assign(d, { status: 'marked', consultantId: 'thunder', score: 40, marking: { items: [], sections: [], feedback: 'x', missed: [], viva: 'Define heart failure.' }, vivaReply: { answer: 'Pump failure', reply: 'Partly.', grade: 'partly', at: new Date() } });
+  delete d.vivaTurns;
+  const { body } = await f.call('GET', `/sessions/${s.id}`);
+  assert.deepEqual(body.result.vivaChat.turns.map(x => x.role), ['consultant', 'student', 'consultant']);
+  assert.equal(body.result.vivaChat.done, true);
+  assert.equal((await f.call('POST', `/sessions/${s.id}/viva`, { message: 'More' })).body.reason, 'viva_over');
 });
 
 

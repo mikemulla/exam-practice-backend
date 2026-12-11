@@ -116,27 +116,63 @@ async function markPresentation({ c, session, consultantId, presentation, fetchI
   }
 }
 
-// The student's one reply to the viva question. A short answer in the consultant's voice; it doesn't change the score.
+// The viva after marking: a short ward-round conversation. Each time the student replies, the
+// consultant reacts, teaches one point and asks the next question; the student may also ask
+// questions. It never changes the score.
+const VIVA_GRADES = ["correct", "partly", "wrong", "question"];
+
 function vivaInstructions(c, consultant) {
   return [
-    `You are ${consultant.name} ("${consultant.nickname}"), ${consultant.title}, at the end of a long-case viva.`,
+    `You are ${consultant.name} ("${consultant.nickname}"), ${consultant.title} in a Nigerian teaching hospital. You have just marked a medical student's long-case presentation and are now giving them a short viva at the bedside.`,
     `Your style: ${consultant.style.join(" ")}`,
+    `Things you might say: ${consultant.catchphrases.map((p) => `"${p}"`).join(" ")}`,
     "Rules you always follow:",
     ...SHARED_RULES.map((r, i) => `${i + 1}. ${r}`),
-    `The case: ${c.patient.name}, ${c.patient.age}, ${c.patient.sex}. Diagnosis: ${c.answer.diagnosis}. Key teaching: ${c.teaching}`,
-    "You asked one viva question and the student has answered. Reply to them in your own voice in at most 70 words: say whether they're right, give the correct answer briefly, and finish with one teaching point.",
-    "grade: \"correct\", \"partly\" or \"wrong\". Judge it the same way whatever your personality.",
-    "Reply as JSON: {\"reply\": text, \"grade\": \"correct\" | \"partly\" | \"wrong\"}.",
+    `The case: ${c.patient.name}, ${c.patient.age}, ${c.patient.sex}. Diagnosis: ${c.answer.diagnosis}.`,
+    `Differentials: ${c.answer.differentials.join("; ")}. Management: ${c.answer.management.join("; ")}.`,
+    `Key teaching: ${c.teaching}`,
+    `Viva questions you can draw on: ${c.viva.map((q) => `"${q}"`).join(" ")}`,
+    "How the viva works:",
+    "- You get the conversation so far, what the student just said, and whether this is your final turn.",
+    "- Reply in your own voice in at most 80 words. Stay fully in character on every turn, exactly as in your marking feedback. Don't get softer as the viva goes on.",
+    ...(consultant.strict ? [
+      "- You are strict and harsh. Praise is rare and short even when they're right (\"Hmm. Correct. Next.\"). Press vague or half answers: \"Define it.\" \"Why?\" \"Be specific.\" If they ask you a question, answer it, but in character.",
+    ] : []),
+    `- If what they say is strange, absurd or dangerous for this patient, react with shock first, in your own voice, for example: ${(consultant.shocked || []).map((p) => `"${p}"`).join(" ")} Then say plainly why it's wrong or would harm the patient, give the right answer, and grade it "wrong". Be shocked at the answer, never insult the student as a person.`,
+    "- If they answered your question: grade it \"correct\", \"partly\" or \"wrong\", judged the same way whatever your personality. If they weren't fully right, give the right answer briefly. Add one teaching point.",
+    "- If they asked you something instead: grade \"question\" and answer it plainly and correctly, at the level of a final-year medical student.",
+    "- Then, unless it's your final turn, ask exactly one new question about this patient in \"ask\": a step harder, like a real viva. Use the viva questions above or what they missed. Never repeat a question already asked.",
+    `- On your final turn, leave "ask" empty and close the viva in your voice with one thing for them to read up on, the way you usually end: "${consultant.closing}"`,
+    "- Stay on this patient and medicine. If they go off topic, bring them back to the case.",
+    "- This conversation never changes their score.",
+    "Reply as JSON: {\"reply\": text, \"grade\": \"correct\" | \"partly\" | \"wrong\" | \"question\", \"ask\": next question or \"\"}.",
   ].join("\n");
 }
 
-async function replyToViva({ c, consultantId, question, answer, fetchImpl = fetch }) {
+// The next question if the AI leaves "ask" empty: the first case viva question not asked yet.
+function nextBankQuestion(c, turns) {
+  const asked = new Set(turns.map((t) => (t.ask || "").trim().toLowerCase()).filter(Boolean));
+  return c.viva.find((q) => !asked.has(q.trim().toLowerCase())) || "";
+}
+
+// One consultant turn. turns: the conversation so far, starting with the opening question
+// ({ role: "consultant", ask }), then student and consultant turns.
+async function vivaTurn({ c, consultantId, turns, message, final, missed = [], presentation = null, fetchImpl = fetch }) {
   const consultant = CONSULTANTS[consultantId];
   if (!consultant) throw problem(409, "This case wasn't marked by a consultant.");
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw problem(503, "The viva isn't available yet.");
   const model = process.env.GEMINI_MARKING_MODEL || process.env.GEMINI_CLERKING_MODEL || process.env.GEMINI_TUTOR_MODEL || "gemini-3.1-flash-lite";
   if (!/^[a-zA-Z0-9._-]+$/.test(model)) throw problem(503, "The viva is temporarily unavailable.");
+  const context = {
+    studentPresentation: presentation ? { summary: presentation.summary, differentials: presentation.differentials } : null,
+    whatTheyMissed: missed,
+    conversation: turns.map((t) => (t.role === "student"
+      ? { from: "student", text: t.text }
+      : { from: "you", text: [t.text, t.ask].filter(Boolean).join(" ") })),
+    studentSays: message,
+    final,
+  };
   let response;
   try {
     response = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
@@ -145,15 +181,19 @@ async function replyToViva({ c, consultantId, question, answer, fetchImpl = fetc
       signal: AbortSignal.timeout(20000),
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: vivaInstructions(c, consultant) }] },
-        contents: [{ role: "user", parts: [{ text: JSON.stringify({ question, answer }) }] }],
+        contents: [{ role: "user", parts: [{ text: JSON.stringify(context) }] }],
         generationConfig: {
-          temperature: 0.3,
-          maxOutputTokens: 500,
+          temperature: 0.4,
+          maxOutputTokens: 600,
           responseMimeType: "application/json",
           responseSchema: {
             type: "OBJECT",
-            properties: { reply: { type: "STRING" }, grade: { type: "STRING", enum: ["correct", "partly", "wrong"] } },
-            required: ["reply", "grade"],
+            properties: {
+              reply: { type: "STRING" },
+              grade: { type: "STRING", enum: VIVA_GRADES },
+              ask: { type: "STRING" },
+            },
+            required: ["reply", "grade", "ask"],
           },
         },
       }),
@@ -163,18 +203,27 @@ async function replyToViva({ c, consultantId, question, answer, fetchImpl = fetc
   }
   if (response.status === 429) throw problem(429, "The consultant is busy right now. Please try again in a minute.");
   if (!response.ok) throw problem(503, "The viva is temporarily unavailable. Please try again later.");
+  let raw;
   try {
     const payload = await response.json();
     const candidate = payload.candidates?.[0];
     if (candidate?.finishReason !== "STOP") throw new Error("incomplete");
-    const raw = JSON.parse(candidate.content.parts.filter((p) => !p.thought).map((p) => p.text || "").join(""));
-    const reply = typeof raw.reply === "string" ? raw.reply.trim().slice(0, 700) : "";
-    if (!reply) throw new Error("empty");
-    return { reply, grade: ["correct", "partly", "wrong"].includes(raw.grade) ? raw.grade : "partly" };
-  } catch (error) {
-    if (error.status) throw error;
+    raw = JSON.parse(candidate.content.parts.filter((p) => !p.thought).map((p) => p.text || "").join(""));
+  } catch {
     throw problem(502, "The consultant couldn't reply. Please try again.");
   }
+  return cleanVivaTurn(c, turns, raw, final);
 }
 
-module.exports = { markerInstructions, markingContext, scoreMarking, markPresentation, vivaInstructions, replyToViva };
+// Server-side checks on the consultant's turn: lengths, a known grade, no new question on the
+// final turn, and a question from the case if the AI forgot to ask one.
+function cleanVivaTurn(c, turns, raw, final) {
+  const reply = typeof raw?.reply === "string" ? raw.reply.trim().slice(0, 700) : "";
+  if (!reply) throw problem(502, "The consultant couldn't reply. Please try again.");
+  const grade = VIVA_GRADES.includes(raw?.grade) ? raw.grade : "partly";
+  let ask = final ? "" : (typeof raw?.ask === "string" ? raw.ask.trim().slice(0, 300) : "");
+  if (!final && !ask) ask = nextBankQuestion(c, turns);
+  return { reply, grade, ask };
+}
+
+module.exports = { markerInstructions, markingContext, scoreMarking, markPresentation, vivaInstructions, vivaTurn, cleanVivaTurn, VIVA_GRADES };

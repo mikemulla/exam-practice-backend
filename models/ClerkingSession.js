@@ -20,6 +20,19 @@ const eventSchema = new mongoose.Schema(
   { _id: false },
 );
 
+// The viva after marking: a short conversation with the consultant. A consultant turn reacts
+// to the student's last reply (text, grade) and asks the next question (ask).
+const vivaTurnSchema = new mongoose.Schema(
+  {
+    role: { type: String, enum: ["student", "consultant"], required: true },
+    text: { type: String, default: "" },
+    ask: { type: String, default: "" },
+    grade: { type: String, enum: ["correct", "partly", "wrong", "question"], default: null },
+    at: { type: Date, default: Date.now },
+  },
+  { _id: false },
+);
+
 const schema = new mongoose.Schema(
   {
     userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
@@ -43,7 +56,9 @@ const schema = new mongoose.Schema(
     presentation: { type: mongoose.Schema.Types.Mixed, default: null },
     marking: { type: mongoose.Schema.Types.Mixed, default: null }, // items, sections, feedback, missed, viva
     score: { type: Number, default: null },
-    vivaReply: { type: mongoose.Schema.Types.Mixed, default: null }, // { answer, reply, grade, at }: one reply to the viva question
+    vivaReply: { type: mongoose.Schema.Types.Mixed, default: null }, // older sessions only: { answer, reply, grade, at }, one reply
+    vivaTurns: { type: [vivaTurnSchema], default: [] }, // the viva conversation after the opening question (marking.viva)
+    vivaDone: { type: Boolean, default: false },
     busyUntil: { type: Date, default: () => new Date(0) },
     startedAt: { type: Date, default: Date.now },
     finishedAt: { type: Date, default: null },

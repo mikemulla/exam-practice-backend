@@ -4,7 +4,7 @@ const library = require("../clerking");
 const { publicCase, canSee, SYSTEM_LABELS, HISTORY_SECTIONS, POSTINGS } = require("../clerking/format");
 const { matchInvestigations } = require("../clerking/investigations");
 const { factList, generatePatientReply } = require("../clerking/ai");
-const { markPresentation, replyToViva } = require("../clerking/marking");
+const { markPresentation, vivaTurn } = require("../clerking/marking");
 const quota = require("../clerking/quota");
 
 const LANGUAGES = ["english", "pidgin", "mixed"];
@@ -12,6 +12,26 @@ const MODES = ["guided", "blind"];
 // Time spent clerking: gaps between actions count up to this much (longer gaps mean they left).
 const IDLE_CAP_MS = 5 * 60000;
 const DRAFT_FIELDS = { summary: 2500, differentials: 1200, investigations: 1200, management: 2000 };
+// How many times the student can reply in the viva (each reply is one AI call).
+const vivaReplies = () => Math.max(1, Math.min(10, Math.round(Number(process.env.CLERKING_VIVA_REPLIES)) || 4));
+
+// The viva conversation: the opening question from marking, then student and consultant turns.
+// Older sessions had a single reply (vivaReply); they show as a finished conversation.
+function vivaChat(session) {
+  const opening = session.marking?.viva;
+  if (!opening) return { turns: [], done: true, left: 0 };
+  const first = { role: "consultant", text: "", ask: opening, grade: null, at: session.finishedAt || null };
+  if (session.vivaReply) {
+    const v = session.vivaReply;
+    return {
+      turns: [first, { role: "student", text: v.answer, at: v.at }, { role: "consultant", text: v.reply, ask: "", grade: v.grade, at: v.at }],
+      done: true, left: 0,
+    };
+  }
+  const rest = (session.vivaTurns || []).map((t) => ({ role: t.role, text: t.text || "", ask: t.ask || "", grade: t.grade || null, at: t.at }));
+  const left = Math.max(0, vivaReplies() - rest.filter((t) => t.role === "student").length);
+  return { turns: [first, ...rest], done: Boolean(session.vivaDone) || left === 0, left };
+}
 
 // Active time on a case, from the times of its messages, examinations and tests.
 function activeMs(session) {
@@ -24,8 +44,13 @@ function activeMs(session) {
 const isObjectId = (v) => typeof v === "string" && /^[a-fA-F0-9]{24}$/.test(v);
 const httpError = (status, message, extra = {}) => Object.assign(new Error(message), { status, extra });
 
+function firstVivaReply(session) {
+  const [a, b] = session.vivaTurns || [];
+  return a && b ? { answer: a.text, reply: b.text, grade: b.grade === "question" ? "partly" : b.grade, at: b.at } : null;
+}
+
 function createClerkingRouter({
-  User, ClerkingSession, cases = library, generate = generatePatientReply, mark = markPresentation, viva = replyToViva,
+  User, ClerkingSession, cases = library, generate = generatePatientReply, mark = markPresentation, viva = vivaTurn,
   reserveCase = quota.reserveCase, reserveMessage = quota.reserveMessage, casesLeftToday = quota.casesLeftToday,
   now = () => new Date(), authenticate = verifyUserToken,
 }) {
@@ -79,7 +104,9 @@ function createClerkingRouter({
         feedback: session.marking.feedback,
         missed: session.marking.missed,
         viva: session.marking.viva,
-        vivaReply: session.vivaReply || null,
+        vivaChat: vivaChat(session),
+        // The first exchange in the old one-reply shape, for pages loaded before this update.
+        vivaReply: session.vivaReply || firstVivaReply(session),
         presentation: session.presentation,
         answer: { diagnosis: c.answer.diagnosis, differentials: c.answer.differentials, management: c.answer.management },
         vivaQuestions: c.viva,
@@ -305,26 +332,63 @@ function createClerkingRouter({
     }
   });
 
-  // One reply to the consultant's viva question, after marking. It doesn't change the score.
+  // The viva after marking: the student replies (an answer, or a question of their own) and the
+  // consultant reacts and asks the next question, up to vivaReplies() times. It doesn't change the score.
   router.post("/sessions/:id/viva", async (req, res) => {
+    let claimed = null;
     try {
-      const answer = typeof req.body?.answer === "string" ? req.body.answer.trim() : "";
-      if (answer.length < 2 || answer.length > 400) throw httpError(400, "Answer in a sentence or two.");
+      const raw = typeof req.body?.message === "string" ? req.body.message : req.body?.answer;
+      const text = typeof raw === "string" ? raw.trim() : "";
+      if (text.length < 2 || text.length > 400) throw httpError(400, "Reply in a sentence or two.");
       const session = await mine(req);
       if (session.status !== "marked" || !session.marking?.viva) throw httpError(409, "Present the patient first.", { reason: "not_marked" });
-      if (session.vivaReply) throw httpError(409, "You've already answered the viva question.", { reason: "answered" });
-      await reserveMessage(req.userId, now());
-      const c = cases.getCase(session.caseId);
-      const out = await viva({ c, consultantId: session.consultantId, question: session.marking.viva, answer });
-      const saved = await ClerkingSession.findOneAndUpdate(
-        { _id: session._id, userId: req.userId, vivaReply: null },
-        { $set: { vivaReply: { answer, reply: out.reply, grade: out.grade, at: now() } }, $inc: { aiCalls: 1 } },
+      if (vivaChat(session).done) throw httpError(409, "The viva is over.", { reason: "viva_over" });
+      // One reply at a time per session.
+      claimed = await ClerkingSession.findOneAndUpdate(
+        { _id: session._id, userId: req.userId, status: "marked", busyUntil: { $lt: now() } },
+        { $set: { busyUntil: new Date(now().getTime() + 30000) } },
         { new: true },
       );
-      if (!saved) throw httpError(409, "You've already answered the viva question.", { reason: "answered" });
+      if (!claimed) throw httpError(409, "The consultant is still replying.", { reason: "busy" });
+      const chat = vivaChat(claimed);
+      if (chat.done) throw httpError(409, "The viva is over.", { reason: "viva_over" });
+      await reserveMessage(req.userId, now());
+      const final = chat.left <= 1;
+      const out = await viva({
+        c: cases.getCase(claimed.caseId), consultantId: claimed.consultantId, turns: chat.turns, message: text, final,
+        missed: claimed.marking.missed || [], presentation: claimed.presentation,
+      });
+      const at = now();
+      const saved = await ClerkingSession.findOneAndUpdate(
+        { _id: claimed._id, userId: req.userId },
+        {
+          $push: { vivaTurns: { $each: [{ role: "student", text, at }, { role: "consultant", text: out.reply, ask: final ? "" : out.ask, grade: out.grade, at }] } },
+          $set: { busyUntil: new Date(0), ...(final || !out.ask ? { vivaDone: true } : {}) },
+          $inc: { aiCalls: 1 },
+        },
+        { new: true },
+      );
+      claimed = null;
       res.json(view(saved));
     } catch (error) {
+      if (claimed) await ClerkingSession.updateOne({ _id: claimed._id }, { $set: { busyUntil: new Date(0) } }).catch(() => {});
       send(res, error, "The consultant couldn't reply. Please try again.");
+    }
+  });
+
+  // The student ends the viva early. No AI call.
+  router.post("/sessions/:id/viva/end", async (req, res) => {
+    try {
+      const session = await mine(req);
+      if (session.status !== "marked") throw httpError(409, "Present the patient first.", { reason: "not_marked" });
+      const saved = await ClerkingSession.findOneAndUpdate(
+        { _id: session._id, userId: req.userId, status: "marked" },
+        { $set: { vivaDone: true } },
+        { new: true },
+      );
+      res.json(view(saved || session));
+    } catch (error) {
+      send(res, error, "Couldn't end the viva.");
     }
   });
 

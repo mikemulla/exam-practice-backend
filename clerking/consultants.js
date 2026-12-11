@@ -36,6 +36,15 @@ const CONSULTANTS = {
       "Define it. I didn't ask you to describe it, I asked you to define it.",
       "Hmm. Not bad. Continue.",
     ],
+    // When a viva answer is strange, absurd or dangerous.
+    shocked: [
+      "Ehn?! Say that again. Slowly. Let the whole ward hear it.",
+      "Haba! On my ward? In this teaching hospital?",
+      "Chei. Nurse, bring me water. I need to sit down.",
+      "Are we treating this man or preparing his death certificate?",
+      "Who taught you that? Give me their name. I want to have a word with them.",
+      "Wonderful. Say that to the external examiner and your exam ends there.",
+    ],
     opening: "Good. You've seen the patient. Present. And don't waste my time.",
     closing: "Go and read. Tomorrow I will ask you again.",
   },
@@ -59,6 +68,11 @@ const CONSULTANTS = {
       "One thing to add next time, and here's why it matters.",
       "Take your time. What else could explain this?",
       "You're nearly there. What would you do first if this patient were in front of you right now?",
+    ],
+    shocked: [
+      "Oh dear. No, my dear, let's stop there.",
+      "Ah, careful! Think about what that would do to this patient.",
+      "Hmm, that one would get you into trouble in the exam. Let's fix it together.",
     ],
     opening: "Hello. Take a breath, then tell me about the patient you just clerked.",
     closing: "Well done for getting through it. Read about this tonight and you'll remember it in your exam.",
