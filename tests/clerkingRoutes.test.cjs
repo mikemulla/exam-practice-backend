@@ -34,6 +34,7 @@ function sessions() {
       return clone(d);
     },
     async updateOne(f, u) { const d = docs.find(x => matches(x, f)); if (d) Object.assign(d, clone(u.$set || {})); return {}; },
+    async updateMany(f, u) { for (const d of docs.filter(x => matches(x, f))) Object.assign(d, clone(u.$set || {})); return {}; },
   };
 }
 
@@ -201,7 +202,7 @@ test('guided/blind mode, findings in the chat in order, viva reply and the dashb
   const h = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + jwt.sign({ userId: oid(1), role: 'user' }, process.env.JWT_SECRET) };
   const call = async (m, p, b) => { const r = await fetch(base + p, { method: m, headers: h, body: b ? JSON.stringify(b) : undefined }); return { status: r.status, body: await r.json() }; };
 
-  assert.deepEqual((await call('GET', '/summary')).body, { casesLeftToday: 1, marked: 0, best: null });
+  assert.deepEqual((await call('GET', '/summary')).body, { casesLeftToday: 1, marked: 0, best: null, resume: null });
   const { body: s } = await call('POST', '/sessions', { caseId: 'med-01', mode: 'blind' });
   assert.equal(s.mode, 'blind');
   assert.deepEqual(s.events, []);
@@ -226,7 +227,9 @@ test('guided/blind mode, findings in the chat in order, viva reply and the dashb
   assert.match(v.body.result.vivaReply.reply, /failing ventricle/);
   assert.equal((await call('POST', `/sessions/${s.id}/viva`, { answer: 'Again' })).body.reason, 'answered');
   assert.equal(vivaCalls, 1);
-  assert.deepEqual((await call('GET', '/summary')).body, { casesLeftToday: 1, marked: 1, best: 100 });
+  const after = (await call('GET', '/summary')).body;
+  assert.deepEqual([after.casesLeftToday, after.marked, after.best], [1, 1, 100]);
+  assert.equal(after.resume.caseId, 'med-02', 'the marked case is done; the other one is still open to continue');
 });
 
 test('viva prompt keeps the consultant fair and in character', () => {
@@ -237,4 +240,63 @@ test('viva prompt keeps the consultant fair and in character', () => {
   assert.match(text, /at most 70 words/);
   assert.match(text, /same way whatever your personality/);
   assert.match(text, /never the student's tribe/i);
+});
+
+
+test('a started case is saved: it can be continued days later, restarted, and the Present form autosaves', async t => {
+  const S = sessions();
+  let clock = new Date('2026-12-11T08:00:00Z');
+  let reserved = 0;
+  const app = express(); app.use(express.json());
+  app.use('/api/clerking', createClerkingRouter({
+    User: { findById: () => ({ select: () => ({ lean: async () => ({ _id: oid(1), level: 600 }) }) }) },
+    ClerkingSession: S, now: () => new Date(clock),
+    generate: async () => ({ reply: 'Yes doctor.', covered: [] }),
+    reserveCase: async () => { reserved++; }, reserveMessage: async () => {}, casesLeftToday: async () => 2 - reserved,
+  }));
+  const server = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+  t.after(() => new Promise(r => server.close(r)));
+  const base = `http://127.0.0.1:${server.address().port}/api/clerking`;
+  const h = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + jwt.sign({ userId: oid(1), role: 'user' }, process.env.JWT_SECRET) };
+  const call = async (m, p, b) => { const r = await fetch(base + p, { method: m, headers: h, body: b ? JSON.stringify(b) : undefined }); return { status: r.status, body: await r.json() }; };
+  const tick = (min) => { clock = new Date(clock.getTime() + min * 60000); };
+
+  assert.equal((await call('GET', '/summary')).body.resume, null);
+  const { body: s } = await call('POST', '/sessions', { caseId: 'med-01', mode: 'blind' });
+  tick(2); await call('POST', `/sessions/${s.id}/messages`, { text: 'What brought you here?' });
+  tick(3); await call('POST', `/sessions/${s.id}/examine`, { system: 'cvs' });
+  tick(1);
+  assert.equal((await call('PUT', `/sessions/${s.id}/draft`, { summary: 'A 58-year-old man', consultant: 'ngozi', management: 'x'.repeat(5000), extra: 'ignored' })).status, 200);
+
+  // Three days later: same case, same session, no new case used, notes still there.
+  tick(3 * 24 * 60);
+  const summary = (await call('GET', '/summary')).body.resume;
+  assert.equal(summary.id, s.id);
+  assert.equal(summary.firstName, 'Samuel');
+  assert.equal(summary.asked, 1);
+  assert.equal(summary.examined, 1);
+  assert.equal(summary.drafting, true);
+  assert.equal((await call('GET', '/cases')).body.resume.id, s.id);
+  const again = await call('POST', '/sessions', { caseId: 'med-01' });
+  assert.equal(again.body.id, s.id);
+  assert.equal(reserved, 1, 'continuing never uses a new case');
+  assert.equal(again.body.mode, 'blind');
+  assert.equal(again.body.draft.summary, 'A 58-year-old man');
+  assert.equal(again.body.draft.consultant, 'ngozi');
+  assert.equal(again.body.draft.management.length, 2000);
+  assert.equal(again.body.draft.extra, undefined);
+  assert.equal(again.body.activeMs, 6 * 60000, 'the 3-day break is not counted as clerking time');
+  const picker = (await call('GET', '/cases')).body;
+  assert.equal(picker.main[0].cases.find(c => c.id === 'med-01').inProgress, s.id);
+
+  // Start over: a fresh attempt, uses a new case, the old one can't be continued.
+  const fresh = await call('POST', '/sessions', { caseId: 'med-01', restart: true });
+  assert.notEqual(fresh.body.id, s.id);
+  assert.equal(reserved, 2);
+  assert.equal(fresh.body.draft, null);
+  assert.equal((await call('POST', `/sessions/${s.id}/messages`, { text: 'hello' })).body.reason, 'restarted');
+  assert.equal((await call('GET', '/summary')).body.resume.id, fresh.body.id);
+
+  // After presenting there's nothing to continue and no draft to save.
+  await call('POST', `/sessions/${fresh.body.id}/present`, { consultant: 'thunder', summary: 'A 58-year-old hypertensive man with orthopnoea.' }).catch(() => {});
 });

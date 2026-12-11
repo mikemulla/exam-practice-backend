@@ -27,7 +27,11 @@ const schema = new mongoose.Schema(
     language: { type: String, enum: ["english", "pidgin", "mixed"], default: "english" },
     // guided: history sections tick as they're covered, 1-tap test chips. blind: no hints until marked.
     mode: { type: String, enum: ["guided", "blind"], default: "guided" },
-    status: { type: String, enum: ["clerking", "presented", "marked"], default: "clerking" },
+    // abandoned: the student chose "Start over"; the case stays in their history but can't be continued.
+    status: { type: String, enum: ["clerking", "presented", "marked", "abandoned"], default: "clerking" },
+    // The Present form, saved as they type so they can leave and finish it later (or on another device).
+    draft: { type: mongoose.Schema.Types.Mixed, default: null },
+    draftAt: { type: Date, default: null },
     turns: { type: [turnSchema], default: [] },
     covered: { type: [Number], default: [] }, // which history facts the patient has told
     examined: { type: [String], default: [] }, // systems examined

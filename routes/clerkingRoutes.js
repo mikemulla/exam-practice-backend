@@ -9,7 +9,18 @@ const quota = require("../clerking/quota");
 
 const LANGUAGES = ["english", "pidgin", "mixed"];
 const MODES = ["guided", "blind"];
-const RESUME_HOURS = 24;
+// Time spent clerking: gaps between actions count up to this much (longer gaps mean they left).
+const IDLE_CAP_MS = 5 * 60000;
+const DRAFT_FIELDS = { summary: 2500, differentials: 1200, investigations: 1200, management: 2000 };
+
+// Active time on a case, from the times of its messages, examinations and tests.
+function activeMs(session) {
+  const times = [session.startedAt, ...(session.turns || []).map((t) => t.at), ...(session.events || []).map((e) => e.at), session.draftAt]
+    .filter(Boolean).map((t) => new Date(t).getTime()).filter(Number.isFinite).sort((a, b) => a - b);
+  let total = 0;
+  for (let i = 1; i < times.length; i++) total += Math.min(times[i] - times[i - 1], IDLE_CAP_MS);
+  return total;
+}
 const isObjectId = (v) => typeof v === "string" && /^[a-fA-F0-9]{24}$/.test(v);
 const httpError = (status, message, extra = {}) => Object.assign(new Error(message), { status, extra });
 
@@ -39,6 +50,8 @@ function createClerkingRouter({
       language: session.language,
       mode: session.mode || "guided",
       startedAt: session.startedAt,
+      activeMs: activeMs(session),
+      draft: session.status === "clerking" ? session.draft || null : undefined,
       consultants: session.status === "clerking" ? cases.consultants() : undefined,
       case: {
         ...publicCase(c),
@@ -82,8 +95,33 @@ function createClerkingRouter({
     return session;
   }
   const open = (session) => {
+    if (session.status === "abandoned") throw httpError(409, "You started this patient again. Open the new attempt from the case list.", { reason: "restarted" });
     if (session.status !== "clerking") throw httpError(409, "You've already presented this patient.", { reason: "presented" });
   };
+
+  // The case they were last working on, for "Continue where you stopped".
+  async function latestOpen(userId) {
+    const rows = await ClerkingSession.find({ userId, status: "clerking" }).sort({ updatedAt: -1 }).limit(1).lean();
+    const s = rows[0];
+    const c = s && cases.getCase(s.caseId);
+    if (!c) return null;
+    const last = [s.startedAt, ...(s.turns || []).map((t) => t.at), ...(s.events || []).map((e) => e.at), s.draftAt]
+      .filter(Boolean).map((t) => new Date(t).getTime()).reduce((m, t) => Math.max(m, t), 0);
+    return {
+      id: String(s._id),
+      caseId: c.id,
+      title: c.title,
+      avatar: c.avatar,
+      firstName: c.patient.firstName,
+      age: c.patient.age,
+      postingName: POSTINGS[c.posting],
+      asked: (s.turns || []).filter((t) => t.role === "student").length,
+      examined: (s.examined || []).length,
+      tests: (s.requested || []).length,
+      drafting: Boolean(s.draft && Object.values(s.draft).some((v) => typeof v === "string" && v.trim())),
+      lastActiveAt: last ? new Date(last) : null,
+    };
+  }
 
   // The case picker: postings for the student's level, their past scores, today's allowance.
   router.get("/cases", async (req, res) => {
@@ -97,7 +135,7 @@ function createClerkingRouter({
         cases: p.cases.map((c) => {
           const mineFor = past.filter((s) => s.caseId === c.id);
           const best = mineFor.filter((s) => typeof s.score === "number").reduce((m, s) => Math.max(m, s.score), -1);
-          const inProgress = mineFor.find((s) => s.status === "clerking" && now() - new Date(s.startedAt) < RESUME_HOURS * 3600000);
+          const inProgress = mineFor.find((s) => s.status === "clerking");
           return { ...c, attempts: mineFor.length, best: best >= 0 ? best : null, inProgress: inProgress ? String(inProgress._id) : null };
         }),
       }));
@@ -107,13 +145,15 @@ function createClerkingRouter({
         other: mark(lists.other),
         consultants: cases.consultants(),
         casesLeftToday: await casesLeftToday(req.userId, now()),
+        resume: await latestOpen(req.userId),
       });
     } catch (error) {
       send(res, error, "Couldn't load the cases");
     }
   });
 
-  // Start a case (or carry on with one started in the last day, which doesn't use today's allowance).
+  // Start a case, or carry on with one they started and haven't presented yet (that never uses today's
+  // allowance, however long ago they started). restart: true abandons it and starts a fresh attempt.
   router.post("/sessions", async (req, res) => {
     try {
       const { caseId } = req.body || {};
@@ -124,10 +164,10 @@ function createClerkingRouter({
       const user = await User.findById(req.userId).select("level").lean();
       if (!user) throw httpError(404, "User not found");
       if (!canSee(c, user.level)) throw httpError(409, "This case opens at a higher level.", { reason: "level" });
-      const since = new Date(now().getTime() - RESUME_HOURS * 3600000);
-      const existing = await ClerkingSession.findOne({ userId: req.userId, caseId: c.id, status: "clerking", startedAt: { $gte: since } }, null, { sort: { startedAt: -1 } });
-      if (existing) return res.json(view(existing));
+      const existing = await ClerkingSession.findOne({ userId: req.userId, caseId: c.id, status: "clerking" }, null, { sort: { startedAt: -1 } });
+      if (existing && req.body?.restart !== true) return res.json(view(existing));
       await reserveCase(req.userId, now());
+      if (existing) await ClerkingSession.updateMany({ userId: req.userId, caseId: c.id, status: "clerking" }, { $set: { status: "abandoned", finishedAt: now() } });
       const opening = language === "english" ? c.speaker.opening.english : c.speaker.opening.pidgin;
       const session = await ClerkingSession.create({
         userId: req.userId, caseId: c.id, language, mode, startedAt: now(),
@@ -235,7 +275,22 @@ function createClerkingRouter({
     }
   });
 
-  // For the dashboard card: today's allowance and the student's best score.
+  // Save the Present form as they type. No AI call, so it doesn't use any allowance.
+  router.put("/sessions/:id/draft", async (req, res) => {
+    try {
+      const session = await mine(req);
+      open(session);
+      const draft = {};
+      for (const [k, n] of Object.entries(DRAFT_FIELDS)) draft[k] = typeof req.body?.[k] === "string" ? req.body[k].slice(0, n) : "";
+      draft.consultant = cases.CONSULTANTS[req.body?.consultant] ? req.body.consultant : null;
+      await ClerkingSession.updateOne({ _id: session._id, userId: req.userId, status: "clerking" }, { $set: { draft, draftAt: now() } });
+      res.json({ saved: true, at: now() });
+    } catch (error) {
+      send(res, error, "Couldn't save your notes");
+    }
+  });
+
+  // For the dashboard card: today's allowance, the student's best score, and the case to continue.
   router.get("/summary", async (req, res) => {
     try {
       const marked = await ClerkingSession.find({ userId: req.userId, status: "marked" }).select("score").lean();
@@ -243,6 +298,7 @@ function createClerkingRouter({
         casesLeftToday: await casesLeftToday(req.userId, now()),
         marked: marked.length,
         best: marked.length ? Math.max(...marked.map((s) => Number(s.score) || 0)) : null,
+        resume: await latestOpen(req.userId),
       });
     } catch (error) {
       send(res, error, "Couldn't load clerking");
