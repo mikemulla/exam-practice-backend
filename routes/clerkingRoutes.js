@@ -5,6 +5,7 @@ const { publicCase, canSee, SYSTEM_LABELS, HISTORY_SECTIONS, POSTINGS } = requir
 const { matchInvestigations } = require("../clerking/investigations");
 const { factList, generatePatientReply } = require("../clerking/ai");
 const { markPresentation, vivaTurn } = require("../clerking/marking");
+const { fullClerking } = require("../clerking/review");
 const quota = require("../clerking/quota");
 
 const LANGUAGES = ["english", "pidgin", "mixed"];
@@ -111,6 +112,8 @@ function createClerkingRouter({
         answer: { diagnosis: c.answer.diagnosis, differentials: c.answer.differentials, management: c.answer.management },
         vivaQuestions: c.viva,
         teaching: c.teaching,
+        // The complete clerking of this patient, with what came up in theirs.
+        clerking: fullClerking(c, session),
       } : null,
     };
   }

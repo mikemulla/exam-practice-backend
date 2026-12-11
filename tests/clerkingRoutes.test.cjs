@@ -328,6 +328,7 @@ test('the viva is a conversation: answers, the student asking too, a reply limit
   assert.deepEqual([last.result.vivaChat.done, last.result.vivaChat.left, last.result.vivaChat.turns.at(-1).ask], [true, 0, '']);
   assert.equal(last.result.vivaChat.turns.length, 9);
   assert.equal(last.result.score, score, 'the viva never changes the score');
+  assert.ok(last.result.clerking.history.length > 3, 'the full clerking comes with the result');
   assert.equal((await call('POST', `/sessions/${s.id}/viva`, { message: 'One more thing' })).body.reason, 'viva_over');
   assert.equal(n, 4);
   assert.equal(S.docs[0].aiCalls, 5, 'marking plus four viva replies');
@@ -411,4 +412,41 @@ test('a started case is saved: it can be continued days later, restarted, and th
 
   // After presenting there's nothing to continue and no draft to save.
   await call('POST', `/sessions/${fresh.body.id}/present`, { consultant: 'thunder', summary: 'A 58-year-old hypertensive man with orthopnoea.' }).catch(() => {});
+});
+
+test('after marking, the full clerking shows everything in the case and what came up in theirs', async t => {
+  const f = await fixture(t);
+  const { body: s } = await f.call('POST', '/sessions', { caseId: 'med-01' });
+  assert.equal(s.result, null, 'nothing before presenting');
+  await f.call('POST', `/sessions/${s.id}/messages`, { text: 'When did it start?' }); // the fake patient covers facts 0 and 3
+  await f.call('POST', `/sessions/${s.id}/examine`, { system: 'cvs' });
+  await f.call('POST', `/sessions/${s.id}/investigations`, { request: 'ECG' });
+  const d = f.S.docs[0];
+  Object.assign(d, { status: 'marked', consultantId: 'thunder', score: 30, marking: { items: [], sections: [], feedback: 'x', missed: [], viva: 'Define heart failure.' } });
+  const { body } = await f.call('GET', `/sessions/${s.id}`);
+  const k = body.result.clerking;
+  const c = library.getCase('med-01');
+  assert.deepEqual(k.history.map(x => x.key), ['biodata', 'complaint', 'hpc', 'negatives', 'past', 'drugs', 'family', 'social', 'systems'], 'in clerking order');
+  assert.equal(k.counts.history.of, factList(c).length, 'every history fact is there');
+  assert.equal(k.history[0].items[0].got, true, 'fact 0 (biodata) came up');
+  const hpc = k.history.find(x => x.key === 'hpc').items;
+  assert.deepEqual(hpc.filter(i => i.got).map(i => i.label), ['Lying flat'], 'fact 3 came up, with its topic as the label');
+  assert.equal(k.counts.history.got, 2);
+  assert.deepEqual(k.examination.map(x => x.key), ['general', 'vitals', 'cvs', 'chest', 'abdomen', 'cns', 'fundi']);
+  assert.deepEqual(k.examination.filter(x => x.got).map(x => x.key), ['cvs']);
+  assert.match(k.examination.find(x => x.key === 'fundi').text, /retinopathy/, 'findings they never examined are shown after marking');
+  assert.deepEqual(k.investigations.filter(x => x.got).map(x => x.label), ['ECG']);
+  assert.deepEqual(k.counts.examination, { got: 1, of: 7 });
+  assert.equal(k.counts.investigations.of, Object.keys(c.investigations).length);
+});
+
+test('every case builds a full clerking with its own history sections', () => {
+  const { fullClerking } = require('../clerking/review');
+  for (const c of library.CASES) {
+    const k = fullClerking(c, {});
+    assert.equal(k.counts.history.of, factList(c).length, c.id);
+    assert.equal(k.counts.history.got + k.counts.examination.got + k.counts.investigations.got, 0, c.id);
+    for (const s of k.history) assert.ok(s.title && s.items.every(i => i.text), `${c.id} ${s.key}`);
+    assert.equal(k.examination.length, Object.keys(c.examination).length, c.id);
+  }
 });
