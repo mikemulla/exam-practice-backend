@@ -29,6 +29,7 @@ function matches(d, f) {
       if ('$in' in v && !v.$in.some((y) => same(x, y))) return false;
       if ('$lte' in v && !(new Date(x) <= new Date(v.$lte))) return false;
       if ('$gte' in v && !(new Date(x) >= new Date(v.$gte))) return false;
+      if ('$gt' in v && !(Number(x) > Number(v.$gt))) return false;
       return true;
     }
     if (v === null) return x == null;
@@ -110,7 +111,10 @@ async function fixture(t, opts = {}) {
     UsmleTest: model(() => ({ status: 'active', current: 0, timeUsedMs: 0, kind: 'practice', step: 'step1', assessment: null, block: null, score: { correct: 0, total: 0 }, finishedAt: null })),
     UsmleAnswer: model(() => ({ status: 'pending', firstStatus: 'pending', attempts: 0, marked: false, step: 'step1' })),
     UsmleCard: model(() => ({ interval: 0, ease: 2.5, reps: 0, lapses: 0, reviews: 0, passes: 0, front: '', back: '', step: 'step1' })),
+    UsmleReport: model(() => ({ status: 'open', message: '', adminNote: '', resolvedAt: null })),
+    User: model(),
   };
+  M.User.docs.push({ _id: 'b'.repeat(24), fullName: 'Ada Okafor', email: 'ada@example.com' });
   let clock = new Date('2026-12-14T09:00:00Z');
   const app = express(); app.use(express.json({ limit: '8mb' }));
   app.use('/api/usmle', createUsmleRouter({ ...M, now: () => clock, random: () => 0.42, assessment: opts.assessment || { blocks: 2, perBlock: 3, minutesPerBlock: 10 } }));
@@ -343,4 +347,73 @@ test('lab table and spaced review rules', async (t) => {
   assert.equal(again.ease, 2.3);
   assert.equal(again.due.getTime() - n.getTime(), 600000);
   assert.equal(srs.review({ interval: 10, ease: 2.5 }, 'easy', n).interval, 33);
+});
+
+test('admin page: overview, question list with flags, preview, edit, hide and student reports', async (t) => {
+  const f = await seeded(t);
+  // a question that looks miskeyed: most students pick another option
+  const q = f.M.UsmleQuestion.docs.find((d) => d.qid === 'S1-GEN-0002');
+  q.stats = { answered: 40, correct: 8, choices: [2, 4, 25, 8, 1], timeMs: 40 * 70000 };
+  assert.equal((await f.call('GET', '/admin/overview')).status, 403, 'students cannot see the admin page');
+  const ov = await f.call('GET', '/admin/overview', null, 'admin');
+  assert.equal(ov.body.bank.live, 11);
+  assert.equal(ov.body.flagged.possible_miskey, 1);
+  assert.equal(ov.body.flagged.very_hard, 1);
+  assert.ok(ov.body.bank.bySystem.find((s) => s.id === 'cardiovascular').total === 4);
+
+  const list = await f.call('GET', '/admin/questions?status=flagged', null, 'admin');
+  assert.equal(list.body.total, 1);
+  assert.deepEqual(list.body.questions[0].flags, ['possible_miskey', 'very_hard']);
+  assert.equal(list.body.questions[0].pctCorrect, 20);
+  assert.match(list.body.questions[0].lead, /\?$/);
+  const search = await f.call('GET', '/admin/questions?q=S1-CVS&sort=id&limit=2', null, 'admin');
+  assert.deepEqual([search.body.total, search.body.pages, search.body.questions.length], [4, 2, 2]);
+
+  const one = await f.call('GET', '/admin/questions/S1-GEN-0002', null, 'admin');
+  assert.equal(one.body.question.correctAnswer, 'Ornithine transcarbamylase');
+  assert.deepEqual(one.body.stats.choicePct, [5, 10, 63, 20, 3]);
+  assert.equal(one.body.labs.find((l) => l.test === 'ph').flag, 'high');
+  assert.equal(one.body.question.explanation.wrong['Arginase'].length > 10, true);
+
+  // an edit that breaks the rules is refused with the reasons
+  const bad = await f.call('PUT', '/admin/questions/S1-GEN-0002', { questionText: 'Too short?' }, 'admin');
+  assert.equal(bad.status, 400);
+  assert.ok(bad.body.errors.some((e) => /words/.test(e)));
+  // fixing a typo keeps the statistics
+  const fixed = await f.call('PUT', '/admin/questions/S1-GEN-0002', { educationalObjective: one.body.question.educationalObjective.replace('X-linked', 'X-linked recessive') }, 'admin');
+  assert.equal(fixed.status, 200);
+  assert.equal(fixed.body.statsReset, false);
+  assert.match(f.M.UsmleQuestion.docs.find((d) => d.qid === 'S1-GEN-0002').educationalObjective, /X-linked recessive/);
+  // renaming an option carries its explanation across, and resets the statistics
+  const opts = [...one.body.question.options];
+  opts[0] = 'Arginase 1';
+  const renamed = await f.call('PUT', '/admin/questions/S1-GEN-0002', { options: opts }, 'admin');
+  assert.equal(renamed.status, 200, JSON.stringify(renamed.body.errors));
+  assert.equal(renamed.body.statsReset, true);
+  assert.equal(renamed.body.stats.answered, 0);
+  assert.equal(renamed.body.question.explanation.wrong['Arginase 1'], one.body.question.explanation.wrong['Arginase']);
+
+  // hiding takes it out of new blocks
+  await f.call('PUT', '/admin/questions/S1-CVS-0006/status', { active: false }, 'admin');
+  const blk = await f.call('POST', '/tests', { mode: 'tutor', by: 'system', systems: ['cardiovascular'], count: 10 });
+  assert.equal(blk.body.total, 3);
+  assert.ok(!blk.body.items.some((x) => x.qid === 'S1-CVS-0006'));
+  assert.equal((await f.call('GET', '/admin/questions?status=hidden', null, 'admin')).body.total, 1);
+
+  // students report a problem after answering; admins see and resolve it
+  assert.equal((await f.call('POST', '/reports', { qid: 'S1-CVS-0007', reason: 'unclear' })).status, 409, 'answer first');
+  await f.call('PUT', `/tests/${blk.body.id}/items/0`, { answer: 1 });
+  const qid = blk.body.items[0].qid;
+  assert.equal((await f.call('POST', '/reports', { qid, reason: 'other' })).status, 400, 'other needs a message');
+  assert.equal((await f.call('POST', '/reports', { qid, reason: 'wrong_answer', message: 'I think C is right' })).status, 201);
+  assert.equal((await f.call('POST', '/reports', { qid, reason: 'labs', message: 'Units look off' })).status, 200, 'second report updates the first');
+  assert.equal((await f.call('GET', `/tests/${blk.body.id}`)).body.items[0].reveal.reported, true);
+  const reps = await f.call('GET', '/admin/reports', null, 'admin');
+  assert.equal(reps.body.counts.open, 1);
+  assert.equal(reps.body.reports[0].reason, 'labs');
+  assert.equal(reps.body.reports[0].student.name, 'Ada Okafor');
+  assert.equal((await f.call('GET', '/admin/questions?status=reported', null, 'admin')).body.questions[0].openReports, 1);
+  await f.call('PUT', `/admin/reports/${reps.body.reports[0].id}`, { status: 'resolved', adminNote: 'Units fixed' }, 'admin');
+  const after = await f.call('GET', '/admin/reports?status=resolved', null, 'admin');
+  assert.deepEqual([after.body.counts.open, after.body.counts.resolved, after.body.reports[0].adminNote], [0, 1, 'Units fixed']);
 });

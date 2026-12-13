@@ -73,8 +73,48 @@ function toDoc(q) {
   };
 }
 
+// Stored document -> pipeline format (the shape the validator checks), for admin edits.
+function fromDoc(d) {
+  const wrong = {};
+  for (const w of d.explanation?.wrong || []) wrong[w.option] = w.text;
+  const q = {
+    id: d.qid, step: d.step || "step1", system: d.system, topic: d.topic, subject: d.subject,
+    difficulty: d.difficulty, coverageConcept: d.coverageConcept, questionText: d.questionText,
+    table: d.table ?? null, labs: (d.labs || []).map((l) => ({ test: l.test, value: l.value })), calc: d.calc ?? null,
+    options: [...(d.options || [])], correctAnswer: d.correctAnswer,
+    explanation: { correct: d.explanation?.correct || "", wrong },
+    educationalObjective: d.educationalObjective, smartCard: { front: d.smartCard?.front || "", back: d.smartCard?.back || "" },
+    distractorNotes: [...(d.distractorNotes || [])], qc: d.qc ?? null,
+  };
+  if (d.explanation?.table) q.explanation.table = d.explanation.table;
+  return q;
+}
+
+// Answer statistics for one question (first attempts only), with flags that point at likely problems.
+const FLAG_MIN = 30;
+function itemStats(d) {
+  const st = d.stats || {};
+  const answered = st.answered || 0;
+  const ci = (d.options || []).indexOf(d.correctAnswer);
+  const choices = (st.choices || []).slice(0, (d.options || []).length);
+  const pctCorrect = answered ? Math.round((100 * (st.correct || 0)) / answered) : null;
+  const flags = [];
+  if (answered >= FLAG_MIN) {
+    if (choices.some((c, k) => k !== ci && c > (choices[ci] || 0))) flags.push("possible_miskey");
+    if (pctCorrect < 30) flags.push("very_hard");
+    if (pctCorrect > 95) flags.push("too_easy");
+  }
+  return {
+    answered, pctCorrect,
+    avgTimeSec: answered ? Math.round((st.timeMs || 0) / answered / 1000) : null,
+    choicePct: answered ? choices.map((c) => Math.max(0, Math.round((100 * c) / answered))) : null,
+    flags,
+  };
+}
+const REPORT_REASONS = ["wrong_answer", "unclear", "explanation", "labs", "typo", "other"];
+
 function createUsmleRouter({
-  UsmleQuestion, UsmleTest, UsmleAnswer, UsmleCard,
+  UsmleQuestion, UsmleTest, UsmleAnswer, UsmleCard, UsmleReport, User = null,
   data = bankData, now = () => new Date(), random = Math.random,
   authenticate = verifyUserToken, authenticateAdmin = verifyAdminToken,
   assessment = { blocks: 4, perBlock: 40, minutesPerBlock: 60 },
@@ -155,7 +195,7 @@ function createUsmleRouter({
     const blocks = await UsmleTest.find({ user: test.user, assessment: test.assessment }).select("status").lean();
     return blocks.length > 0 && blocks.every((b) => b.status === "finished");
   }
-  function publicItem(it, i, q, reveal, cardSet) {
+  function publicItem(it, i, q, reveal, cardSet, reportSet = new Set()) {
     if (!q) return { index: i, qid: it.qid, missing: true, answer: it.answer, marked: Boolean(it.marked), reveal: null };
     const out = {
       index: i, qid: q.qid,
@@ -186,6 +226,7 @@ function createUsmleRouter({
         ? { answered, pct: (st.choices || []).slice(0, q.options.length).map((c) => Math.round((100 * c) / answered)), avgTimeMs: Math.round((st.timeMs || 0) / answered) }
         : { answered, needed: PEER_MIN },
       cardSaved: cardSet.has(String(q._id)),
+      reported: reportSet.has(String(q._id)),
     };
     return out;
   }
@@ -210,14 +251,16 @@ function createUsmleRouter({
   }
   async function publicTest(test) {
     const ids = test.items.map((i) => i.q);
-    const [qmap, all, cards] = await Promise.all([
+    const [qmap, all, cards, reps] = await Promise.all([
       loadQuestions(ids),
       allRevealed(test),
       UsmleCard.find({ user: test.user, q: { $in: ids } }).select("q").lean(),
+      UsmleReport ? UsmleReport.find({ user: test.user, q: { $in: ids }, status: "open" }).select("q").lean() : [],
     ]);
     const cardSet = new Set(cards.map((c) => String(c.q)));
+    const reportSet = new Set(reps.map((r) => String(r.q)));
     const items = test.items.map((it, i) =>
-      publicItem(it, i, qmap.get(String(it.q)), all || (test.mode === "tutor" && test.kind === "practice" && it.answer !== null && it.answer !== undefined), cardSet),
+      publicItem(it, i, qmap.get(String(it.q)), all || (test.mode === "tutor" && test.kind === "practice" && it.answer !== null && it.answer !== undefined), cardSet, reportSet),
     );
     const answered = test.items.filter((x) => x.answer !== null && x.answer !== undefined).length;
     return {
@@ -294,8 +337,222 @@ function createUsmleRouter({
     res.json({ deleted: r?.deletedCount ?? 0 });
   }));
 
+  // ---------- Admin page (/admin-usmle) ----------
+  const leadOf = (text) => {
+    const s = String(text || "").replace(/\[LABS\]/g, " ").replace(/\s+/g, " ").trim();
+    const parts = s.split(/(?<=[.?!])\s+/);
+    return parts[parts.length - 1] || s;
+  };
+  const openReportCounts = async () => {
+    if (!UsmleReport) return new Map();
+    const open = await UsmleReport.find({ status: "open" }).select("qid").lean();
+    const m = new Map();
+    for (const r of open) m.set(r.qid, (m.get(r.qid) || 0) + 1);
+    return m;
+  };
+
+  router.get("/admin/overview", authenticateAdmin, wrap(async (_req, res) => {
+    const qs = await UsmleQuestion.find({}).select("qid step system topic subject difficulty active stats options correctAnswer").lean();
+    const live = qs.filter((q) => q.active !== false);
+    const since = new Date(now().getTime() - 7 * 86400000);
+    const [answers, tests, cards, reports] = await Promise.all([
+      UsmleAnswer.find({ attempts: { $gt: 0 } }).select("user lastAt").lean(),
+      UsmleTest.find({}).select("user kind status assessment createdAt finishedAt items.answer").lean(),
+      UsmleCard.find({}).select("user reviews").lean(),
+      UsmleReport ? UsmleReport.find({ status: "open" }).select("_id").lean() : [],
+    ]);
+    const groups = (key, map) =>
+      Object.entries(groupBy(live, key)).map(([id, l]) => {
+        const answered = l.reduce((s, q) => s + (q.stats?.answered || 0), 0);
+        const correct = l.reduce((s, q) => s + (q.stats?.correct || 0), 0);
+        return { id, name: nameOf(map, id), total: l.length, answered, pctCorrect: pct(correct, answered) };
+      }).sort((a, b) => b.total - a.total);
+    const flagged = { possible_miskey: 0, very_hard: 0, too_easy: 0 };
+    for (const q of live) for (const fl of itemStats(q).flags) flagged[fl]++;
+    const practice = tests.filter((x) => x.kind === "practice");
+    const assessments = Object.values(groupBy(tests.filter((x) => x.kind === "assessment"), "assessment"));
+    res.json({
+      bank: {
+        total: qs.length, live: live.length, hidden: qs.length - live.length,
+        bySystem: groups("system", SYSTEMS), bySubject: groups("subject", SUBJECTS),
+        byDifficulty: Object.fromEntries(Object.entries(groupBy(live, "difficulty")).map(([k, l]) => [k, l.length])),
+        topicsCovered: new Set(live.map((q) => q.topic)).size, topicsTotal: TOPICS.size,
+      },
+      activity: {
+        students: new Set(answers.map((a) => String(a.user))).size,
+        active7d: new Set([...answers.filter((a) => a.lastAt && new Date(a.lastAt) >= since).map((a) => String(a.user))]).size,
+        blocks: practice.length,
+        blocks7d: practice.filter((x) => new Date(x.createdAt) >= since).length,
+        answered: answers.length,
+        cardUsers: new Set(cards.map((c) => String(c.user))).size,
+        cards: cards.length,
+        cardReviews: cards.reduce((s, c) => s + (c.reviews || 0), 0),
+        assessmentsStarted: assessments.length,
+        assessmentsFinished: assessments.filter((l) => l.every((b) => b.status === "finished")).length,
+      },
+      flagged, openReports: reports.length, flagMin: FLAG_MIN,
+    });
+  }));
+
+  router.get("/admin/questions", authenticateAdmin, wrap(async (req, res) => {
+    const q = req.query || {};
+    const docs = await UsmleQuestion.find({}).select("qid step system topic subject difficulty active stats options correctAnswer questionText coverageConcept updatedAt").lean();
+    const reports = await openReportCounts();
+    let rows = docs.map((d) => ({
+      id: d.qid, system: d.system, systemName: nameOf(SYSTEMS, d.system), topic: d.topic, topicName: nameOf(TOPICS, d.topic),
+      subject: d.subject, subjectName: nameOf(SUBJECTS, d.subject), difficulty: d.difficulty, active: d.active !== false,
+      concept: d.coverageConcept || "", lead: leadOf(d.questionText), answer: d.correctAnswer, updatedAt: d.updatedAt,
+      openReports: reports.get(d.qid) || 0, ...itemStats(d),
+    }));
+    if (q.system) rows = rows.filter((r) => r.system === q.system);
+    if (q.topic) rows = rows.filter((r) => r.topic === q.topic);
+    if (q.subject) rows = rows.filter((r) => r.subject === q.subject);
+    if (q.difficulty) rows = rows.filter((r) => r.difficulty === q.difficulty);
+    if (q.status === "active") rows = rows.filter((r) => r.active);
+    if (q.status === "hidden") rows = rows.filter((r) => !r.active);
+    if (q.status === "flagged") rows = rows.filter((r) => r.flags.length);
+    if (q.status === "reported") rows = rows.filter((r) => r.openReports);
+    if (q.flag) rows = rows.filter((r) => r.flags.includes(q.flag));
+    const search = String(q.q || "").trim().toLowerCase();
+    if (search) rows = rows.filter((r) => [r.id, r.concept, r.lead, r.answer, r.topicName].join(" ").toLowerCase().includes(search));
+    const sorts = {
+      id: (a, b) => a.id.localeCompare(b.id),
+      answered: (a, b) => b.answered - a.answered,
+      hardest: (a, b) => (a.pctCorrect ?? 101) - (b.pctCorrect ?? 101),
+      easiest: (a, b) => (b.pctCorrect ?? -1) - (a.pctCorrect ?? -1),
+      slowest: (a, b) => (b.avgTimeSec ?? -1) - (a.avgTimeSec ?? -1),
+      newest: (a, b) => new Date(b.updatedAt) - new Date(a.updatedAt),
+    };
+    rows.sort(sorts[q.sort] || ((a, b) => b.openReports - a.openReports || b.flags.length - a.flags.length || a.id.localeCompare(b.id)));
+    const limit = Math.min(100, Math.max(1, parseInt(q.limit, 10) || 50));
+    const page = Math.max(1, parseInt(q.page, 10) || 1);
+    res.json({ total: rows.length, page, pages: Math.max(1, Math.ceil(rows.length / limit)), questions: rows.slice((page - 1) * limit, page * limit) });
+  }));
+
+  async function adminQuestion(qid) {
+    const d = await UsmleQuestion.findOne({ qid: String(qid) }).lean();
+    if (!d) throw httpError(404, "Question not found.");
+    const reports = UsmleReport ? await UsmleReport.find({ qid: d.qid }).sort({ createdAt: -1 }).limit(50).lean() : [];
+    const byId = new Map((labs.tests || []).map((x) => [x.id, x]));
+    return {
+      question: fromDoc(d), active: d.active !== false, updatedAt: d.updatedAt, createdAt: d.createdAt,
+      systemName: nameOf(SYSTEMS, d.system), topicName: nameOf(TOPICS, d.topic), subjectName: nameOf(SUBJECTS, d.subject),
+      stats: itemStats(d),
+      labs: (d.labs || []).map((l) => {
+        const e = byId.get(l.test);
+        const flag = e && typeof l.value === "number" ? (e.high != null && l.value > e.high ? "high" : e.low != null && l.value < e.low ? "low" : null) : null;
+        return { test: l.test, name: e?.name || l.test, value: l.value, unit: e?.unit || "", range: e?.display || "", flag };
+      }),
+      reports: reports.map((r) => ({ id: String(r._id), reason: r.reason, message: r.message, status: r.status, createdAt: r.createdAt })),
+    };
+  }
+  router.get("/admin/questions/:qid", authenticateAdmin, wrap(async (req, res) => res.json(await adminQuestion(req.params.qid))));
+
+  // Edit a live question. The edited question must pass the same checks as an upload.
+  router.put("/admin/questions/:qid", authenticateAdmin, wrap(async (req, res) => {
+    const d = await UsmleQuestion.findOne({ qid: String(req.params.qid) }).lean();
+    if (!d) throw httpError(404, "Question not found.");
+    const b = req.body || {};
+    const q = fromDoc(d);
+    for (const k of ["questionText", "correctAnswer", "educationalObjective", "difficulty", "coverageConcept", "system", "topic", "subject"]) if (typeof b[k] === "string") q[k] = b[k].trim();
+    if (Array.isArray(b.options)) q.options = b.options.map((o) => String(o).trim());
+    if (b.explanation && typeof b.explanation === "object") {
+      if (typeof b.explanation.correct === "string") q.explanation.correct = b.explanation.correct.trim();
+      if (b.explanation.wrong && typeof b.explanation.wrong === "object") q.explanation.wrong = Object.fromEntries(Object.entries(b.explanation.wrong).map(([k, v]) => [String(k).trim(), String(v).trim()]));
+      if ("table" in b.explanation) { if (b.explanation.table) q.explanation.table = b.explanation.table; else delete q.explanation.table; }
+    }
+    if (b.smartCard && typeof b.smartCard === "object") q.smartCard = { front: String(b.smartCard.front || "").trim(), back: String(b.smartCard.back || "").trim() };
+    if (Array.isArray(b.labs)) q.labs = b.labs.map((l) => ({ test: String(l.test), value: Number(l.value) }));
+    if (Array.isArray(b.distractorNotes)) q.distractorNotes = b.distractorNotes.map(String);
+    // Options renamed: carry the wrong-option explanations and notes across by position.
+    if (Array.isArray(b.options) && !b.explanation?.wrong) {
+      const oldWrong = fromDoc(d).explanation.wrong;
+      q.explanation.wrong = Object.fromEntries(q.options.map((o, k) => [o, oldWrong[d.options[k]]]).filter(([o]) => o !== q.correctAnswer));
+    }
+    if (Array.isArray(b.options) && !Array.isArray(b.distractorNotes)) {
+      q.distractorNotes = (d.distractorNotes || []).map((n) => {
+        const k = d.options.findIndex((o) => String(n).startsWith(o + " - "));
+        return k >= 0 ? q.options[k] + String(n).slice(d.options[k].length) : n;
+      });
+    }
+    const r = data.check(q);
+    if (r.errors.length) throw httpError(400, "The edit doesn't pass the question checks.", { errors: r.errors, warnings: r.warnings });
+    const answerChanged = q.correctAnswer !== d.correctAnswer || q.options.join("\u0001") !== d.options.join("\u0001");
+    const doc = toDoc(q);
+    delete doc.active;
+    const update = { $set: { ...doc, qc: { ...(d.qc || {}), editedByAdminAt: now().toISOString() } } };
+    if (answerChanged) update.$set.stats = { answered: 0, correct: 0, choices: q.options.map(() => 0), timeMs: 0 };
+    await UsmleQuestion.updateOne({ _id: d._id }, update);
+    cache.clear();
+    res.json({ ...(await adminQuestion(q.id)), warnings: r.warnings, statsReset: answerChanged });
+  }));
+
+  router.put("/admin/questions/:qid/status", authenticateAdmin, wrap(async (req, res) => {
+    if (typeof req.body?.active !== "boolean") throw httpError(400, "Send { active: true } or { active: false }.");
+    const d = await UsmleQuestion.findOneAndUpdate({ qid: String(req.params.qid) }, { $set: { active: req.body.active } }, { returnDocument: "after" }).lean();
+    if (!d) throw httpError(404, "Question not found.");
+    cache.clear();
+    res.json({ id: d.qid, active: d.active !== false });
+  }));
+
+  router.get("/admin/reports", authenticateAdmin, wrap(async (req, res) => {
+    if (!UsmleReport) return res.json({ reports: [], counts: { open: 0, resolved: 0, dismissed: 0 } });
+    const status = ["open", "resolved", "dismissed"].includes(req.query.status) ? req.query.status : "open";
+    const all = await UsmleReport.find({}).sort({ createdAt: -1 }).limit(1000).lean();
+    const list = all.filter((r) => r.status === status).slice(0, 200);
+    const qs = await UsmleQuestion.find({ qid: { $in: [...new Set(list.map((r) => r.qid))] } }).select("qid system topic questionText correctAnswer active").lean();
+    const qmap = new Map(qs.map((x) => [x.qid, x]));
+    let people = new Map();
+    if (User && list.length) {
+      const users = await User.find({ _id: { $in: [...new Set(list.map((r) => String(r.user)))] } }).select("fullName email").lean();
+      people = new Map(users.map((u) => [String(u._id), u]));
+    }
+    res.json({
+      counts: { open: all.filter((r) => r.status === "open").length, resolved: all.filter((r) => r.status === "resolved").length, dismissed: all.filter((r) => r.status === "dismissed").length },
+      reports: list.map((r) => {
+        const qq = qmap.get(r.qid);
+        const u = people.get(String(r.user));
+        return {
+          id: String(r._id), qid: r.qid, reason: r.reason, message: r.message, status: r.status, adminNote: r.adminNote,
+          createdAt: r.createdAt, resolvedAt: r.resolvedAt,
+          student: u ? { name: u.fullName || "", email: u.email || "" } : null,
+          question: qq ? { topicName: nameOf(TOPICS, qq.topic), systemName: nameOf(SYSTEMS, qq.system), lead: leadOf(qq.questionText), answer: qq.correctAnswer, active: qq.active !== false } : null,
+        };
+      }),
+    });
+  }));
+  router.put("/admin/reports/:id", authenticateAdmin, wrap(async (req, res) => {
+    if (!UsmleReport || !isId(req.params.id)) throw httpError(404, "Report not found.");
+    const status = req.body?.status;
+    if (!["open", "resolved", "dismissed"].includes(status)) throw httpError(400, "Status must be open, resolved or dismissed.");
+    const set = { status, resolvedAt: status === "open" ? null : now() };
+    if (typeof req.body.adminNote === "string") set.adminNote = req.body.adminNote.slice(0, 1000);
+    const r = await UsmleReport.findOneAndUpdate({ _id: req.params.id }, { $set: set }, { returnDocument: "after" }).lean();
+    if (!r) throw httpError(404, "Report not found.");
+    res.json({ id: String(r._id), status: r.status });
+  }));
+
   // ---------- Students ----------
   router.use(authenticate);
+
+  // "Report a problem" under an explanation. One open report per student per question.
+  router.post("/reports", wrap(async (req, res) => {
+    if (!UsmleReport) throw httpError(503, "Reports aren't available right now.");
+    const b = req.body || {};
+    if (!REPORT_REASONS.includes(b.reason)) throw httpError(400, "Pick what's wrong with the question.");
+    const message = String(b.message || "").trim().slice(0, 1000);
+    if (b.reason === "other" && !message) throw httpError(400, "Tell us what's wrong.");
+    const q = await UsmleQuestion.findOne({ qid: String(b.qid || "") }).select("_id qid").lean();
+    if (!q) throw httpError(404, "Question not found.");
+    const seen = await UsmleAnswer.findOne({ user: req.userId, q: q._id }).select("attempts").lean();
+    if (!seen || !seen.attempts) throw httpError(409, "Answer the question before reporting it.");
+    const before = await UsmleReport.findOneAndUpdate(
+      { user: req.userId, q: q._id, status: "open" },
+      { $set: { reason: b.reason, message, qid: q.qid } },
+      { upsert: true, returnDocument: "before" },
+    );
+    res.status(before ? 200 : 201).json({ ok: true, updated: Boolean(before) });
+  }));
 
   router.get("/labs", (_req, res) => res.json(labs));
 
@@ -700,6 +957,8 @@ function createDefaultUsmleRouter() {
     UsmleTest: require("../models/UsmleTest"),
     UsmleAnswer: require("../models/UsmleAnswer"),
     UsmleCard: require("../models/UsmleCard"),
+    UsmleReport: require("../models/UsmleReport"),
+    User: require("../models/User"),
   });
 }
 
