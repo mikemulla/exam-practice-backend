@@ -23,6 +23,14 @@ const BOUNDS = {
   pco2: [8, 130], po2: [20, 600], 'glucose-fasting': [15, 1500], 'glucose-random': [15, 1500], calcium: [3.5, 18],
   'hemoglobin-male': [2.5, 25], 'hemoglobin-female': [2.5, 25], 'platelet-count': [1000, 2500000],
   'leukocyte-count': [100, 400000], creatinine: [0.1, 25], 'urea-nitrogen': [1, 250],
+  // Tests that can rise far above 50 times normal in real disease:
+  'creatine-kinase-male': [5, 500000], 'creatine-kinase-female': [5, 500000],
+  'alanine-aminotransferase-alt': [1, 20000], 'aspartate-aminotransferase-ast': [1, 20000],
+  'lactate-dehydrogenase': [10, 50000], 'troponin-i': [0, 1000], 'd-dimer': [0, 100000],
+  'ferritin-male': [1, 200000], 'ferritin-female': [1, 200000], 'prolactin-male': [0, 50000], 'prolactin-female': [0, 50000],
+  'bilirubin-total': [0, 80], 'bilirubin-direct': [0, 60], amylase: [1, 30000], triglycerides: [10, 20000],
+  'csf-cell-count': [0, 100000], 'csf-total-protein': [1, 3000], tsh: [0, 1000], 'erythrocyte-sedimentation-rate-male': [0, 160],
+  'erythrocyte-sedimentation-rate-female': [0, 160], 'urine-total-protein': [0, 40000], 'intact-pth': [0, 5000],
 };
 
 const words = (s) => String(s || '').trim().split(/\s+/).filter(Boolean);
@@ -259,6 +267,15 @@ function validateBatch(list, ctx) {
     const inter = [...a].filter((x) => b.has(x)).length;
     const jac = inter / (a.size + b.size - inter || 1);
     if (jac > 0.6) BW.push('stems of ' + stems[i].id + ' and ' + stems[j].id + ' are very similar (' + Math.round(jac * 100) + '% shared words)');
+  }
+  // The same concept twice is a duplicate even when the wording differs.
+  // Biostatistics calculations may repeat with new numbers, so they are left out.
+  const seenConcept = new Map();
+  for (const q of list) {
+    if (!q || q.system === 'biostatistics' || !q.coverageConcept) continue;
+    const key = norm(q.coverageConcept).replace(/[^a-z0-9]+/g, ' ').trim();
+    if (seenConcept.has(key)) BW.push('same concept in ' + seenConcept.get(key) + ' and ' + q.id + ' ("' + q.coverageConcept + '"): keep one, replace the other');
+    else seenConcept.set(key, q.id);
   }
   return { results, batch: { errors: BE, warnings: BW, stats: { questions: list.length, answerPositions: pos, correctIsLongest: longest } } };
 }
