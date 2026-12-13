@@ -112,6 +112,7 @@ async function fixture(t, opts = {}) {
     UsmleAnswer: model(() => ({ status: 'pending', firstStatus: 'pending', attempts: 0, marked: false, step: 'step1' })),
     UsmleCard: model(() => ({ interval: 0, ease: 2.5, reps: 0, lapses: 0, reviews: 0, passes: 0, front: '', back: '', step: 'step1' })),
     UsmleReport: model(() => ({ status: 'open', message: '', adminNote: '', resolvedAt: null })),
+    UsmleNote: model(() => ({ note: '', tableSaved: false, objectiveSaved: false, step: 'step1' })),
     User: model(),
   };
   M.User.docs.push({ _id: 'b'.repeat(24), fullName: 'Ada Okafor', email: 'ada@example.com' });
@@ -416,4 +417,75 @@ test('admin page: overview, question list with flags, preview, edit, hide and st
   await f.call('PUT', `/admin/reports/${reps.body.reports[0].id}`, { status: 'resolved', adminNote: 'Units fixed' }, 'admin');
   const after = await f.call('GET', '/admin/reports?status=resolved', null, 'admin');
   assert.deepEqual([after.body.counts.open, after.body.counts.resolved, after.body.reports[0].adminNote], [0, 1, 'Units fixed']);
+});
+
+test('exam habits: answer changes and pace across finished blocks, and a review block from them', async (t) => {
+  const f = await seeded(t);
+  const tb = await f.call('POST', '/tests', { mode: 'timed', by: 'topic', topics: ['heart-failure', 'hypertension'], count: 3 });
+  const id = tb.body.id; // every sample question's key is D (index 3)
+  await f.call('PUT', `/tests/${id}/items/0`, { answer: 3, timeMs: 10000 });
+  await f.call('PUT', `/tests/${id}/items/0`, { answer: 1, timeMs: 8000 }); // right -> wrong, rushed (18 s)
+  await f.call('PUT', `/tests/${id}/items/1`, { answer: 0, timeMs: 40000 });
+  await f.call('PUT', `/tests/${id}/items/1`, { answer: 3, timeMs: 20000 }); // wrong -> right
+  await f.call('PUT', `/tests/${id}/items/2`, { answer: 0, timeMs: 60000 });
+  await f.call('PUT', `/tests/${id}/items/2`, { answer: 2, timeMs: 65000 }); // wrong -> wrong, overthought (125 s)
+  const doc = f.M.UsmleTest.docs.find((d) => d._id === id);
+  assert.deepEqual([doc.items[0].firstPick, doc.items[0].changes], [3, 1]);
+  await f.call('POST', `/tests/${id}/finish`);
+  const tu = await f.call('POST', '/tests', { mode: 'tutor', by: 'topic', topics: ['amino-acids-and-urea-cycle-disorders'], count: 1 });
+  await f.call('PUT', `/tests/${tu.body.id}/items/0`, { answer: 3, firstPick: 1, timeMs: 50000 }); // wrong -> right before submitting
+  await f.call('POST', `/tests/${tu.body.id}/finish`);
+  const ins = await f.call('GET', '/insights');
+  assert.equal(ins.status, 200);
+  assert.deepEqual([ins.body.blocks, ins.body.questions], [2, 4]);
+  const c = ins.body.changes;
+  assert.deepEqual([c.rightToWrong, c.wrongToRight, c.wrongToWrong, c.net, c.total], [1, 2, 1, 1, 4]);
+  assert.deepEqual(c.rightToWrongIds, [tb.body.items[0].qid]);
+  assert.deepEqual(ins.body.pace.rushed, [tb.body.items[0].qid]);
+  assert.deepEqual(ins.body.pace.overthought, [tb.body.items[2].qid]);
+  assert.equal(ins.body.pace.correctAvgSec, 55);
+  const rb = await f.call('POST', '/tests', { mode: 'tutor', by: 'qids', qids: ins.body.pace.rushed, label: 'rushed' });
+  assert.equal(rb.status, 201);
+  assert.deepEqual([rb.body.total, rb.body.label], [1, 'Review: rushed misses']);
+  assert.equal((await f.call('POST', '/tests', { mode: 'tutor', by: 'qids', qids: ['S1-REN-0010'] })).body.reason, 'empty', 'only questions already answered');
+});
+
+test('notebook: runner notes, saved tables and objectives, search, filters, open link and removal', async (t) => {
+  const f = await seeded(t);
+  const tb = await f.call('POST', '/tests', { mode: 'tutor', by: 'topic', topics: ['amino-acids-and-urea-cycle-disorders', 'heart-failure'], count: 4 });
+  const id = tb.body.id;
+  const [a, b] = tb.body.items;
+  assert.equal((await f.call('PUT', `/notebook/${a.qid}`, { objectiveSaved: true })).status, 409, 'answer first');
+  await f.call('PUT', `/tests/${id}/items/0`, { answer: 3 });
+  await f.call('PUT', `/tests/${id}/items/0`, { note: 'Low citrulline + high orotic acid = OTC' });
+  await f.call('PUT', `/tests/${id}/items/1`, { answer: 2 });
+  assert.equal((await f.call('PUT', `/notebook/${a.qid}`, { tableSaved: true })).body.saved.table, true);
+  await f.call('PUT', `/notebook/${b.qid}`, { objectiveSaved: true });
+  const blk = await f.call('GET', `/tests/${id}`);
+  assert.deepEqual(blk.body.items[0].reveal.saved, { table: true, objective: false });
+  assert.equal(blk.body.items[0].note, 'Low citrulline + high orotic acid = OTC');
+  const nb = await f.call('GET', '/notebook');
+  assert.deepEqual(nb.body.counts, { all: 2, notes: 1, tables: 1, objectives: 1 });
+  const first = nb.body.entries.find((e) => e.qid === a.qid);
+  assert.equal(first.table.columns[0], 'Urea cycle defect');
+  assert.deepEqual(first.open, { testId: id, index: 0 });
+  assert.match(nb.body.entries.find((e) => e.qid === b.qid).objective, /OTC deficiency/);
+  assert.equal((await f.call('GET', '/notebook?q=argininosuccinate')).body.entries.length, 1, 'searches inside saved tables');
+  assert.equal((await f.call('GET', '/notebook?q=orotic%20citrulline&type=notes')).body.entries.length, 1);
+  assert.equal((await f.call('GET', '/notebook?q=zzz')).body.entries.length, 0);
+  const sysName = nb.body.bySystem.map((s) => s.id).sort();
+  assert.ok(sysName.length >= 1);
+  assert.equal((await f.call('GET', `/notebook?system=${a.system}`)).body.entries.every((e) => e.system === a.system), true);
+  assert.equal((await f.call('GET', '/overview')).body.notebook, 2);
+  // clearing everything removes the entry
+  await f.call('PUT', `/notebook/${b.qid}`, { objectiveSaved: false });
+  assert.equal((await f.call('GET', '/notebook')).body.counts.all, 1);
+  await f.call('PUT', `/notebook/${a.qid}`, { note: '', tableSaved: false });
+  assert.equal((await f.call('GET', '/notebook')).body.counts.all, 0);
+  // notes written in a block before the notebook existed are picked up
+  const d = f.M.UsmleTest.docs.find((x) => x._id === id);
+  d.items[2].note = 'Old note from the runner';
+  const back = await f.call('GET', '/notebook');
+  assert.equal(back.body.entries[0].note, 'Old note from the runner');
+  assert.equal((await f.call('PUT', `/notebook/S1-BIO-0001`, { tableSaved: true })).status, 409);
 });

@@ -114,7 +114,7 @@ function itemStats(d) {
 const REPORT_REASONS = ["wrong_answer", "unclear", "explanation", "labs", "typo", "other"];
 
 function createUsmleRouter({
-  UsmleQuestion, UsmleTest, UsmleAnswer, UsmleCard, UsmleReport, User = null,
+  UsmleQuestion, UsmleTest, UsmleAnswer, UsmleCard, UsmleReport, UsmleNote = null, User = null,
   data = bankData, now = () => new Date(), random = Math.random,
   authenticate = verifyUserToken, authenticateAdmin = verifyAdminToken,
   assessment = { blocks: 4, perBlock: 40, minutesPerBlock: 60 },
@@ -168,6 +168,18 @@ function createUsmleRouter({
     );
   }
 
+  // Notebook entry for one question. An emptied entry is kept blank (and hidden), so old
+  // runner notes copied in by the notebook don't come back after the student deletes them.
+  const hasContent = (n) => Boolean(n && (String(n.note || "").trim() || n.tableSaved || n.objectiveSaved));
+  async function saveNote(user, it, fields) {
+    const qid = it.qid, system = it.system, topic = it.topic;
+    return UsmleNote.findOneAndUpdate(
+      { user, q: it.q },
+      { $set: { ...fields, qid, system, topic } },
+      { upsert: true, returnDocument: "after" },
+    ).lean();
+  }
+
   // Record a finished attempt. The first attempt feeds performance and the shared answer stats.
   async function recordAnswer(user, item, q) {
     const status = item.answer === null || item.answer === undefined ? "omitted" : item.correct ? "correct" : "incorrect";
@@ -195,7 +207,7 @@ function createUsmleRouter({
     const blocks = await UsmleTest.find({ user: test.user, assessment: test.assessment }).select("status").lean();
     return blocks.length > 0 && blocks.every((b) => b.status === "finished");
   }
-  function publicItem(it, i, q, reveal, cardSet, reportSet = new Set()) {
+  function publicItem(it, i, q, reveal, cardSet, reportSet = new Set(), nb = null) {
     if (!q) return { index: i, qid: it.qid, missing: true, answer: it.answer, marked: Boolean(it.marked), reveal: null };
     const out = {
       index: i, qid: q.qid,
@@ -203,7 +215,7 @@ function createUsmleRouter({
       topic: q.topic, topicName: nameOf(TOPICS, q.topic),
       subject: q.subject, subjectName: nameOf(SUBJECTS, q.subject),
       questionText: q.questionText, table: q.table || null, labs: q.labs || [], options: q.options,
-      answer: it.answer, marked: Boolean(it.marked), note: it.note || "", strikes: it.strikes || [], highlights: it.highlights || [],
+      answer: it.answer, marked: Boolean(it.marked), note: nb ? nb.note || "" : it.note || "", strikes: it.strikes || [], highlights: it.highlights || [],
       timeMs: it.timeMs || 0, reveal: null,
     };
     if (!reveal) return out;
@@ -227,6 +239,7 @@ function createUsmleRouter({
         : { answered, needed: PEER_MIN },
       cardSaved: cardSet.has(String(q._id)),
       reported: reportSet.has(String(q._id)),
+      saved: { table: Boolean(nb?.tableSaved), objective: Boolean(nb?.objectiveSaved) },
     };
     return out;
   }
@@ -251,16 +264,18 @@ function createUsmleRouter({
   }
   async function publicTest(test) {
     const ids = test.items.map((i) => i.q);
-    const [qmap, all, cards, reps] = await Promise.all([
+    const [qmap, all, cards, reps, notes] = await Promise.all([
       loadQuestions(ids),
       allRevealed(test),
       UsmleCard.find({ user: test.user, q: { $in: ids } }).select("q").lean(),
       UsmleReport ? UsmleReport.find({ user: test.user, q: { $in: ids }, status: "open" }).select("q").lean() : [],
+      UsmleNote ? UsmleNote.find({ user: test.user, q: { $in: ids } }).select("q note tableSaved objectiveSaved").lean() : [],
     ]);
     const cardSet = new Set(cards.map((c) => String(c.q)));
     const reportSet = new Set(reps.map((r) => String(r.q)));
+    const noteMap = new Map(notes.map((n) => [String(n.q), n]));
     const items = test.items.map((it, i) =>
-      publicItem(it, i, qmap.get(String(it.q)), all || (test.mode === "tutor" && test.kind === "practice" && it.answer !== null && it.answer !== undefined), cardSet, reportSet),
+      publicItem(it, i, qmap.get(String(it.q)), all || (test.mode === "tutor" && test.kind === "practice" && it.answer !== null && it.answer !== undefined), cardSet, reportSet, noteMap.get(String(it.q))),
     );
     const answered = test.items.filter((x) => x.answer !== null && x.answer !== undefined).length;
     return {
@@ -564,10 +579,11 @@ function createUsmleRouter({
     const used = answers.filter((a) => inBank.has(String(a.q)));
     const first = (s) => used.filter((a) => a.firstStatus === s).length;
     const correct = first("correct"), incorrect = first("incorrect"), omitted = first("omitted");
-    const [active, cards, assessments] = await Promise.all([
+    const [active, cards, assessments, notebook] = await Promise.all([
       UsmleTest.find({ user, step, kind: "practice", status: "active" }).sort({ updatedAt: -1 }).limit(20).lean(),
       UsmleCard.find({ user, step }).select("due").lean(),
       UsmleTest.find({ user, step, kind: "assessment" }).select("assessment block status score createdAt").lean(),
+      UsmleNote ? UsmleNote.find({ user, step }).select("note tableSaved objectiveSaved").lean() : [],
     ]);
     const bySubject = Object.entries(groupBy(used.filter((a) => a.firstStatus !== "pending"), "subject"))
       .map(([id, l]) => ({ id, name: nameOf(SUBJECTS, id), answered: l.length, pct: pct(l.filter((a) => a.firstStatus === "correct").length, l.length) }))
@@ -586,6 +602,7 @@ function createUsmleRouter({
       paused: active.length,
       cardsDue: cards.filter((c) => new Date(c.due) <= now()).length,
       cardsTotal: cards.length,
+      notebook: notebook.filter(hasContent).length,
       weakestSubject: bySubject[0] || null,
       assessment: {
         size: need, blocks: assessment.blocks, perBlock: assessment.perBlock, minutesPerBlock: assessment.minutesPerBlock,
@@ -620,11 +637,29 @@ function createUsmleRouter({
     });
   }));
 
+  // A block made from questions the student has already answered (from the exam-habits audit).
+  const REVIEW_LABELS = { rushed: "Review: rushed misses", overthought: "Review: overthought misses", changed: "Review: right answers I changed" };
+  async function createReviewBlock(req, res, b, step, mode) {
+    const qids = strList(b.qids, 80);
+    if (!qids.length) throw httpError(400, "No questions to review.");
+    const found = await UsmleQuestion.find({ qid: { $in: qids }, step }).select("_id qid system topic subject").lean();
+    const seen = await UsmleAnswer.find({ user: req.userId, q: { $in: found.map((q) => q._id) } }).select("q attempts").lean();
+    const ok = new Set(seen.filter((a) => a.attempts > 0).map((a) => String(a.q)));
+    const picked = shuffle(found.filter((q) => ok.has(String(q._id))), random).slice(0, 40);
+    if (!picked.length) throw httpError(400, "No questions to review.", { reason: "empty" });
+    const test = await UsmleTest.create({
+      user: req.userId, step, mode, kind: "practice", label: REVIEW_LABELS[b.label] || "Review block", filters: { by: "qids" },
+      items: picked.map(itemOf), timeLimitMs: mode === "timed" ? picked.length * SEC_PER_Q * 1000 : null, startedAt: now(),
+    });
+    res.status(201).json(await publicTest(test.toObject ? test.toObject() : test));
+  }
+
   router.post("/tests", wrap(async (req, res) => {
     const b = req.body || {};
     const step = stepOf(b.step);
     const mode = MODES.includes(b.mode) ? b.mode : null;
     if (!mode) throw httpError(400, "Choose tutor or timed mode.");
+    if (b.by === "qids") return createReviewBlock(req, res, b, step, mode);
     const pool = POOLS.includes(b.pool) ? b.pool : "unused";
     const by = BY.includes(b.by) ? b.by : "system";
     const sel = {
@@ -688,7 +723,8 @@ function createUsmleRouter({
       inc.timeUsedMs = d;
     }
     if (typeof b.marked === "boolean") set[`items.${i}.marked`] = b.marked;
-    if (typeof b.note === "string") set[`items.${i}.note`] = b.note.slice(0, 2000);
+    const noteText = typeof b.note === "string" ? b.note.slice(0, 2000) : null;
+    if (noteText !== null) set[`items.${i}.note`] = noteText;
     if (Array.isArray(b.strikes)) set[`items.${i}.strikes`] = [...new Set(b.strikes.filter((n) => Number.isInteger(n) && n >= 0 && n < 5))];
     if (Array.isArray(b.highlights)) {
       set[`items.${i}.highlights`] = b.highlights
@@ -709,6 +745,14 @@ function createUsmleRouter({
         if (it.answer !== null && it.answer !== undefined) throw httpError(409, "You already answered this question.");
         answering = true;
         filter[`items.${i}.answer`] = null;
+        // The first option the student clicked before submitting (sent by the page).
+        const fp = Number.isInteger(b.firstPick) && b.firstPick >= 0 && b.firstPick < q.options.length ? b.firstPick : a;
+        set[`items.${i}.firstPick`] = fp;
+        set[`items.${i}.changes`] = fp === a ? 0 : 1;
+      } else if (a !== null) {
+        const prev = it.answer === undefined ? null : it.answer;
+        if (it.firstPick === null || it.firstPick === undefined) set[`items.${i}.firstPick`] = prev !== null ? prev : a;
+        if (prev !== null && prev !== a) inc[`items.${i}.changes`] = 1;
       }
       filter.status = "active";
       set[`items.${i}.answer`] = a;
@@ -720,6 +764,7 @@ function createUsmleRouter({
     const saved = await UsmleTest.findOneAndUpdate(filter, update, { returnDocument: "after" }).lean();
     if (!saved) throw httpError(409, answering ? "You already answered this question." : "This block is finished.");
     if (typeof b.marked === "boolean") await UsmleAnswer.updateOne({ user: req.userId, q: it.q }, { $set: { marked: b.marked } });
+    if (noteText !== null && UsmleNote) await saveNote(req.userId, it, { note: noteText });
     if (answering && test.kind === "practice") await recordAnswer(req.userId, saved.items[i], q);
     const full = await publicTest(saved);
     res.json({ item: full.items[i], current: saved.current, timeUsedMs: saved.timeUsedMs || 0, remainingMs: full.remainingMs, answered: full.answered });
@@ -774,6 +819,135 @@ function createUsmleRouter({
       trend: finished.reverse().map((t) => ({ id: String(t._id), label: t.label, mode: t.mode, date: t.finishedAt, pct: pct(t.score?.correct || 0, t.items.length) })),
       bySystem: area("system", SYSTEMS), bySubject: area("subject", SUBJECTS), byTopic: area("topic", TOPICS),
     });
+  }));
+
+  // ---------- Exam habits: answer changes and pace over the last few blocks ----------
+  const RUSHED_MS = 25000, OVERTHOUGHT_MS = 110000;
+  router.get("/insights", wrap(async (req, res) => {
+    const step = stepOf(req.query.step);
+    const n = Math.max(1, Math.min(20, parseInt(req.query.blocks, 10) || 5));
+    const tests = await UsmleTest.find({ user: req.userId, step, kind: "practice", status: "finished" }).sort({ finishedAt: -1 }).limit(n).lean();
+    const items = tests.flatMap((t) => t.items.map((it) => ({ ...it, mode: t.mode })));
+    const qmap = await loadQuestions(items.map((it) => it.q));
+    const out = { blocks: tests.length, timedBlocks: tests.filter((t) => t.mode === "timed").length, questions: items.length, rightToWrong: [], wrongToRight: [], wrongToWrong: [], rushed: [], overthought: [], correctTimes: [], answeredTimes: [] };
+    for (const it of items) {
+      const q = qmap.get(String(it.q));
+      if (!q || it.answer === null || it.answer === undefined) continue;
+      const ci = q.options.indexOf(q.correctAnswer);
+      const ms = it.timeMs || 0;
+      out.answeredTimes.push(ms);
+      if (it.answer === ci) out.correctTimes.push(ms);
+      else if (ms > 0 && ms < RUSHED_MS) out.rushed.push(q.qid);
+      else if (ms > OVERTHOUGHT_MS) out.overthought.push(q.qid);
+      const fp = it.firstPick;
+      if (fp === null || fp === undefined || fp === it.answer) continue;
+      if (fp === ci) out.rightToWrong.push(q.qid);
+      else if (it.answer === ci) out.wrongToRight.push(q.qid);
+      else out.wrongToWrong.push(q.qid);
+    }
+    const avg = (l) => (l.length ? Math.round(l.reduce((s, x) => s + x, 0) / l.length / 1000) : null);
+    const switches = out.rightToWrong.length + out.wrongToRight.length + out.wrongToWrong.length;
+    res.json({
+      blocks: out.blocks, timedBlocks: out.timedBlocks, questions: out.questions,
+      changes: {
+        total: switches,
+        rightToWrong: out.rightToWrong.length, wrongToRight: out.wrongToRight.length, wrongToWrong: out.wrongToWrong.length,
+        net: out.wrongToRight.length - out.rightToWrong.length,
+        rightToWrongIds: [...new Set(out.rightToWrong)],
+      },
+      pace: {
+        targetSec: SEC_PER_Q, rushedUnderSec: RUSHED_MS / 1000, overthoughtOverSec: OVERTHOUGHT_MS / 1000,
+        avgSec: avg(out.answeredTimes), correctAvgSec: avg(out.correctTimes), correct: out.correctTimes.length,
+        rushed: [...new Set(out.rushed)], overthought: [...new Set(out.overthought)],
+      },
+    });
+  }));
+
+  // ---------- Notebook: notes, saved explanation tables and saved objectives ----------
+  const NOTE_TYPES = ["all", "notes", "tables", "objectives"];
+  router.get("/notebook", wrap(async (req, res) => {
+    const empty = { entries: [], counts: { all: 0, notes: 0, tables: 0, objectives: 0 }, bySystem: [] };
+    if (!UsmleNote) return res.json(empty);
+    const step = stepOf(req.query.step);
+    const user = req.userId;
+    const [tests, notes] = await Promise.all([
+      UsmleTest.find({ user, step }).sort({ createdAt: -1 }).select("_id mode kind status assessment items.q items.qid items.system items.topic items.note items.answer").lean(),
+      UsmleNote.find({ user, step }).lean(),
+    ]);
+    // Notes written in blocks before the notebook existed.
+    const have = new Set(notes.map((n) => String(n.q)));
+    for (const tt of tests) for (const it of tt.items) {
+      if (!String(it.note || "").trim() || have.has(String(it.q))) continue;
+      have.add(String(it.q));
+      const doc = await UsmleNote.findOneAndUpdate({ user, q: it.q }, { $set: { note: it.note, qid: it.qid, system: it.system, topic: it.topic, step } }, { upsert: true, returnDocument: "after" }).lean();
+      notes.push(doc);
+    }
+    // Where each question can be opened with its explanation showing.
+    const assessDone = new Set(Object.entries(groupBy(tests.filter((x) => x.kind === "assessment"), "assessment")).filter(([, l]) => l.every((b) => b.status === "finished")).map(([id]) => id));
+    const where = new Map();
+    for (const tt of tests) {
+      tt.items.forEach((it, index) => {
+        const k = String(it.q);
+        if (where.has(k)) return;
+        const shown = tt.kind === "assessment" ? assessDone.has(String(tt.assessment)) : tt.status === "finished" || (tt.mode === "tutor" && it.answer !== null && it.answer !== undefined);
+        if (shown) where.set(k, { testId: String(tt._id), index });
+      });
+    }
+    const qmap = await loadQuestions(notes.map((n) => n.q));
+    let entries = notes.filter(hasContent).map((n) => {
+      const q = qmap.get(String(n.q));
+      if (!q) return null;
+      const table = n.tableSaved ? q.explanation?.table || null : null;
+      const objective = n.objectiveSaved ? q.educationalObjective || "" : "";
+      return {
+        qid: q.qid, system: q.system, systemName: nameOf(SYSTEMS, q.system), topic: q.topic, topicName: nameOf(TOPICS, q.topic),
+        updatedAt: n.updatedAt || n.createdAt, note: n.note || "", table, objective, lead: leadOf(q.questionText),
+        open: where.get(String(n.q)) || null,
+        kinds: { note: Boolean(String(n.note || "").trim()), table: Boolean(table), objective: Boolean(objective) },
+      };
+    }).filter(Boolean);
+    const search = String(req.query.q || "").trim().toLowerCase();
+    if (search) {
+      const words = search.split(/\s+/);
+      entries = entries.filter((e) => {
+        const hay = [e.qid, e.note, e.systemName, e.topicName, e.objective, e.lead, ...(e.table ? [...e.table.columns, ...e.table.rows.flat()] : [])].join(" ").toLowerCase();
+        return words.every((w) => hay.includes(w));
+      });
+    }
+    const type = NOTE_TYPES.includes(req.query.type) ? req.query.type : "all";
+    const system = SYSTEMS.has(req.query.system) ? req.query.system : "";
+    const ofType = (l, ty) => (ty === "all" ? l : l.filter((e) => e.kinds[{ notes: "note", tables: "table", objectives: "objective" }[ty]]));
+    const inSystem = system ? entries.filter((e) => e.system === system) : entries;
+    const counts = Object.fromEntries(NOTE_TYPES.map((ty) => [ty, ofType(inSystem, ty).length]));
+    const bySystem = Object.entries(groupBy(ofType(entries, type), "system"))
+      .map(([id, l]) => ({ id, name: nameOf(SYSTEMS, id), count: l.length }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    let list = ofType(inSystem, type);
+    list.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+    if (req.query.sort === "oldest") list = list.reverse();
+    res.json({ entries: list, counts, bySystem, total: entries.length });
+  }));
+
+  router.put("/notebook/:qid", wrap(async (req, res) => {
+    if (!UsmleNote) throw httpError(503, "The notebook isn't available right now.");
+    const q = await UsmleQuestion.findOne({ qid: String(req.params.qid) }).select("_id qid step system topic explanation").lean();
+    if (!q) throw httpError(404, "Question not found.");
+    const [existing, seen] = await Promise.all([
+      UsmleNote.findOne({ user: req.userId, q: q._id }).select("_id").lean(),
+      UsmleAnswer.findOne({ user: req.userId, q: q._id }).select("attempts").lean(),
+    ]);
+    if (!existing && !(seen && seen.attempts > 0)) throw httpError(409, "Answer the question before saving it to your notebook.");
+    const b = req.body || {};
+    const fields = { step: q.step || "step1" };
+    if (typeof b.note === "string") fields.note = b.note.slice(0, 2000);
+    if (typeof b.tableSaved === "boolean") {
+      if (b.tableSaved && !q.explanation?.table) throw httpError(400, "This explanation has no table to save.");
+      fields.tableSaved = b.tableSaved;
+    }
+    if (typeof b.objectiveSaved === "boolean") fields.objectiveSaved = b.objectiveSaved;
+    const doc = await saveNote(req.userId, { q: q._id, qid: q.qid, system: q.system, topic: q.topic }, fields);
+    const kept = hasContent(doc);
+    res.json({ qid: q.qid, note: kept ? doc.note || "" : "", saved: { table: kept && Boolean(doc.tableSaved), objective: kept && Boolean(doc.objectiveSaved) }, removed: !kept });
   }));
 
   // ---------- Flashcards ----------
@@ -958,6 +1132,7 @@ function createDefaultUsmleRouter() {
     UsmleAnswer: require("../models/UsmleAnswer"),
     UsmleCard: require("../models/UsmleCard"),
     UsmleReport: require("../models/UsmleReport"),
+    UsmleNote: require("../models/UsmleNote"),
     User: require("../models/User"),
   });
 }

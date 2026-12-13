@@ -16,6 +16,8 @@ const itemSchema = new mongoose.Schema(
     highlights: [{ _id: false, start: Number, end: Number }], // character ranges of questionText
     timeMs: { type: Number, default: 0 },
     answeredAt: { type: Date, default: null },
+    firstPick: { type: Number, default: null }, // first option chosen, for the answer-change audit
+    changes: { type: Number, default: 0 }, // times the answer was switched to a different option
   },
   { _id: false },
 );
