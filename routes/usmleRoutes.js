@@ -113,6 +113,28 @@ function itemStats(d) {
 }
 const REPORT_REASONS = ["wrong_answer", "unclear", "explanation", "labs", "typo", "other"];
 
+// Distractor notes read "<option> - true of X / tempting because Y". Returns the parts for one wrong option.
+const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : "");
+const endStop = (s) => (s && !/[.!?]$/.test(s) ? `${s}.` : s);
+function temptingFor(q, k) {
+  const opt = q.options?.[k];
+  if (!opt || opt === q.correctAnswer) return null;
+  const longerFirst = q.options.filter((o) => o !== q.correctAnswer).sort((a, b) => b.length - a.length);
+  for (const raw of q.distractorNotes || []) {
+    const s = String(raw);
+    const hit = longerFirst.find((o) => s.startsWith(o) && /^\s*[-–—:]\s/.test(s.slice(o.length)));
+    if (hit !== opt) continue;
+    const rest = s.slice(opt.length).replace(/^\s*[-–—:]\s*/, "").trim();
+    const [fits, pull] = rest.split(/\s*\/\s*(?=tempting\b)/i);
+    if (!fits && !pull) return null;
+    return { fits: endStop(cap((fits || "").trim())), pull: endStop(cap((pull || "").trim())) };
+  }
+  return null;
+}
+// Words that carry meaning, for matching a twin question's concept to the missed one.
+const STOP = new Set("this that with from which these those their there than then into most more less also only over under about after before when what where while because between through during such each other being have been were does into upon very same both either".split(" "));
+const keyWords = (s) => new Set((String(s || "").toLowerCase().match(/[a-z0-9]{4,}/g) || []).filter((w) => !STOP.has(w)));
+
 function createUsmleRouter({
   UsmleQuestion, UsmleTest, UsmleAnswer, UsmleCard, UsmleReport, UsmleNote = null, User = null,
   data = bankData, now = () => new Date(), random = Math.random,
@@ -232,10 +254,11 @@ function createUsmleRouter({
       correct: it.answer === ci,
       omitted: it.answer === null || it.answer === undefined,
       explanation: { correct: q.explanation?.correct || "", wrong, table: q.explanation?.table || null },
+      tempting: it.answer !== null && it.answer !== undefined && it.answer !== ci ? temptingFor(q, it.answer) : null,
       educationalObjective: q.educationalObjective || "",
       smartCard: q.smartCard || null,
       peer: answered >= PEER_MIN
-        ? { answered, pct: (st.choices || []).slice(0, q.options.length).map((c) => Math.round((100 * c) / answered)), avgTimeMs: Math.round((st.timeMs || 0) / answered) }
+        ? { answered, pct: (st.choices || []).slice(0, q.options.length).map((c) => Math.max(0, Math.round((100 * c) / answered))), avgTimeMs: Math.round((st.timeMs || 0) / answered) }
         : { answered, needed: PEER_MIN },
       cardSaved: cardSet.has(String(q._id)),
       reported: reportSet.has(String(q._id)),
@@ -654,9 +677,39 @@ function createUsmleRouter({
     res.status(201).json(await publicTest(test.toObject ? test.toObject() : test));
   }
 
+  // "Try a twin question": one unseen question on the same topic, closest in concept to the one missed.
+  async function createTwinBlock(req, res, b, step) {
+    const fields = "_id qid system topic subject coverageConcept correctAnswer educationalObjective";
+    const src = await UsmleQuestion.findOne({ qid: String(b.qid || ""), step }).select(fields).lean();
+    if (!src) throw httpError(404, "Question not found.");
+    const seen = await UsmleAnswer.findOne({ user: req.userId, q: src._id }).select("attempts").lean();
+    if (!seen || !(seen.attempts > 0)) throw httpError(409, "Answer this question first.");
+    const { qs, rec } = await userState(req.userId, step);
+    const unused = qs.filter((q) => String(q._id) !== String(src._id) && inPool(rec.get(String(q._id)), "unused"));
+    let pool = unused.filter((q) => q.topic === src.topic);
+    if (!pool.length) pool = unused.filter((q) => q.system === src.system && q.subject === src.subject);
+    if (!pool.length) throw httpError(400, "You've used every question on this topic.", { reason: "no_twin" });
+    const full = await UsmleQuestion.find({ _id: { $in: pool.map((q) => q._id) } }).select(fields).lean();
+    const key = keyWords(`${src.coverageConcept} ${src.correctAnswer} ${src.educationalObjective}`);
+    const score = (q) => [...keyWords(`${q.coverageConcept} ${q.correctAnswer} ${q.educationalObjective}`)].filter((w) => key.has(w)).length;
+    const twin = shuffle(full, random).map((q) => ({ q, s: score(q) })).sort((x, y) => y.s - x.s)[0].q;
+    let back = null;
+    if (b.back && isId(b.back.testId) && Number.isInteger(b.back.index) && b.back.index >= 0) {
+      const from = await UsmleTest.findOne({ _id: b.back.testId, user: req.userId }).select("_id items").lean();
+      if (from && b.back.index < from.items.length) back = { testId: String(from._id), index: b.back.index };
+    }
+    const test = await UsmleTest.create({
+      user: req.userId, step, mode: "tutor", kind: "practice", label: `Twin question · ${nameOf(TOPICS, twin.topic)}`,
+      filters: { by: "twin", of: src.qid, back }, items: [itemOf(twin)], timeLimitMs: null, startedAt: now(),
+    });
+    await markPending(req.userId, step, [twin]);
+    res.status(201).json(await publicTest(test.toObject ? test.toObject() : test));
+  }
+
   router.post("/tests", wrap(async (req, res) => {
     const b = req.body || {};
     const step = stepOf(b.step);
+    if (b.by === "twin") return createTwinBlock(req, res, b, step);
     const mode = MODES.includes(b.mode) ? b.mode : null;
     if (!mode) throw httpError(400, "Choose tutor or timed mode.");
     if (b.by === "qids") return createReviewBlock(req, res, b, step, mode);

@@ -489,3 +489,44 @@ test('notebook: runner notes, saved tables and objectives, search, filters, open
   assert.equal(back.body.entries[0].note, 'Old note from the runner');
   assert.equal((await f.call('PUT', `/notebook/S1-BIO-0001`, { tableSaved: true })).status, 409);
 });
+
+test('why your pick was tempting, and a twin question that returns to the block', async (t) => {
+  const f = await seeded(t);
+  const tb = await f.call('POST', '/tests', { mode: 'tutor', by: 'topic', topics: ['heart-failure'], count: 1 });
+  const id = tb.body.id;
+  const src = tb.body.items[0];
+  const wrong = await f.call('PUT', `/tests/${id}/items/0`, { answer: 2 });
+  const tm = wrong.body.item.reveal.tempting;
+  assert.equal(tm.fits, 'True of hyperammonemia with low citrulline.');
+  assert.equal(tm.pull, 'Tempting because it is the other proximal urea cycle block.');
+
+  // a right answer has no tempting box
+  const tb2 = await f.call('POST', '/tests', { mode: 'tutor', by: 'topic', topics: ['hypertension'], count: 1 });
+  const right = await f.call('PUT', `/tests/${tb2.body.id}/items/0`, { answer: 3 });
+  assert.equal(right.body.item.reveal.tempting, null);
+
+  // only for questions the student has answered
+  const unseen = f.M.UsmleQuestion.docs.find((q) => q.topic === 'acid-base-disorders');
+  assert.equal((await f.call('POST', '/tests', { by: 'twin', qid: unseen.qid })).status, 409);
+  assert.equal((await f.call('POST', '/tests', { by: 'twin', qid: 'S1-XXX-9999' })).status, 404);
+
+  // first twin: the other unseen heart-failure question, in tutor mode, pointing back
+  const tw = await f.call('POST', '/tests', { by: 'twin', qid: src.qid, back: { testId: id, index: 0 } });
+  assert.equal(tw.status, 201);
+  assert.equal(tw.body.total, 1);
+  assert.equal(tw.body.mode, 'tutor');
+  assert.equal(tw.body.items[0].topic, 'heart-failure');
+  assert.notEqual(tw.body.items[0].qid, src.qid);
+  assert.equal(tw.body.label, 'Twin question · Heart failure');
+  assert.deepEqual(tw.body.filters.back, { testId: id, index: 0 });
+  assert.equal(tw.body.filters.of, src.qid);
+
+  // topic used up: falls back to the same system and subject; a stranger's block is not a valid way back
+  const tw2 = await f.call('POST', '/tests', { by: 'twin', qid: src.qid, back: { testId: 'f'.repeat(24), index: 0 } });
+  assert.equal(tw2.status, 201);
+  assert.equal(tw2.body.items[0].system, 'cardiovascular');
+  assert.equal(tw2.body.filters.back, null);
+  const none = await f.call('POST', '/tests', { by: 'twin', qid: src.qid });
+  assert.equal(none.status, 400);
+  assert.equal(none.body.reason, 'no_twin');
+});
