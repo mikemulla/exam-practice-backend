@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const express = require("express");
 const mongoose = require("mongoose");
 const { verifyUserToken, verifyAdminToken } = require("../middleware/authMiddleware");
@@ -136,7 +137,7 @@ const STOP = new Set("this that with from which these those their there than the
 const keyWords = (s) => new Set((String(s || "").toLowerCase().match(/[a-z0-9]{4,}/g) || []).filter((w) => !STOP.has(w)));
 
 function createUsmleRouter({
-  UsmleQuestion, UsmleTest, UsmleAnswer, UsmleCard, UsmleReport, UsmleNote = null, User = null,
+  UsmleQuestion, UsmleTest, UsmleAnswer, UsmleCard, UsmleReport, UsmleNote = null, UsmleCoBlock = null, User = null,
   data = bankData, now = () => new Date(), random = Math.random,
   authenticate = verifyUserToken, authenticateAdmin = verifyAdminToken,
   assessment = { blocks: 4, perBlock: 40, minutesPerBlock: 60 },
@@ -306,7 +307,7 @@ function createUsmleRouter({
       current: test.current || 0, total: test.items.length, answered,
       timeLimitMs: test.timeLimitMs, timeUsedMs: test.timeUsedMs || 0,
       remainingMs: test.timeLimitMs ? Math.max(0, test.timeLimitMs - (test.timeUsedMs || 0)) : null,
-      assessment: test.assessment ? String(test.assessment) : null, block: test.block, revealed: all,
+      assessment: test.assessment ? String(test.assessment) : null, block: test.block, revealed: all, coCode: test.coCode || null,
       createdAt: test.createdAt || test.startedAt, finishedAt: test.finishedAt,
       summary: test.status === "finished" && all ? summaryOf(test, qmap, cardSet) : null,
       items,
@@ -623,6 +624,7 @@ function createUsmleRouter({
       correct, incorrect, omitted, correctPct: pct(correct, correct + incorrect + omitted),
       resume: r ? { id: String(r._id), label: r.label, mode: r.mode, total: r.items.length, answered: r.items.filter((x) => x.answer !== null).length, current: r.current || 0 } : null,
       paused: active.length,
+      coToDo: active.filter((t) => t.coCode).length,
       cardsDue: cards.filter((c) => new Date(c.due) <= now()).length,
       cardsTotal: cards.length,
       notebook: notebook.filter(hasContent).length,
@@ -661,7 +663,7 @@ function createUsmleRouter({
   }));
 
   // A block made from questions the student has already answered (from the exam-habits audit).
-  const REVIEW_LABELS = { rushed: "Review: rushed misses", overthought: "Review: overthought misses", changed: "Review: right answers I changed" };
+  const REVIEW_LABELS = { rushed: "Review: rushed misses", overthought: "Review: overthought misses", changed: "Review: right answers I changed", co: "Review: my Co-Block misses" };
   async function createReviewBlock(req, res, b, step, mode) {
     const qids = strList(b.qids, 80);
     if (!qids.length) throw httpError(400, "No questions to review.");
@@ -752,7 +754,7 @@ function createUsmleRouter({
       answered: t.items.filter((x) => x.answer !== null && x.answer !== undefined).length,
       correct: t.status === "finished" ? t.score?.correct || 0 : null,
       pct: t.status === "finished" ? pct(t.score?.correct || 0, t.items.length) : null,
-      timeUsedMs: t.timeUsedMs || 0, createdAt: t.createdAt || t.startedAt, finishedAt: t.finishedAt,
+      timeUsedMs: t.timeUsedMs || 0, createdAt: t.createdAt || t.startedAt, finishedAt: t.finishedAt, coCode: t.coCode || null,
     }));
     res.json({
       tests,
@@ -1111,6 +1113,183 @@ function createUsmleRouter({
     res.json({ id: String(saved._id), due: saved.due, interval: saved.interval });
   }));
 
+
+  // ---------- Co-Block: one block shared by code, compared once each person has finished ----------
+  const CO_HOURS = 24, CO_MAX = 6;
+  const CO_ALPHA = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I/L
+  const coCodeOf = (v) => { const c = String(v || "").trim().toUpperCase(); return /^[A-Z2-9]{6}$/.test(c) ? c : null; };
+  const firstName = (u) => (u?.fullName || u?.name || "").trim().split(/\s+/)[0] || "A student";
+  const shortStem = (s) => {
+    const t = String(s || "").replace(/\[LABS\]/g, " ").replace(/\s+/g, " ").trim();
+    return t.length > 150 ? `${t.slice(0, 150).replace(/\s+\S*$/, "")}…` : t;
+  };
+  function needCo() { if (!UsmleCoBlock) throw httpError(501, "Co-Blocks aren't switched on."); }
+  async function newCoCode() {
+    for (let n = 0; n < 10; n++) {
+      let c = "";
+      for (let i = 0; i < 6; i++) c += CO_ALPHA[crypto.randomInt(CO_ALPHA.length)];
+      if (!(await UsmleCoBlock.findOne({ code: c }).select("_id").lean())) return c;
+    }
+    throw httpError(500, "Couldn't make a code. Try again.");
+  }
+  async function coView(code, me) {
+    const co = await UsmleCoBlock.findOne({ code }).lean();
+    if (!co) throw httpError(404, "No Co-Block with this code. Check the letters and try again.");
+    const [tests, users] = await Promise.all([
+      UsmleTest.find({ _id: { $in: co.members.map((m) => m.test) } }).select("_id user status score items").lean(),
+      User ? User.find({ _id: { $in: co.members.map((m) => m.user) } }).select("fullName name").lean() : [],
+    ]);
+    const tmap = new Map(tests.map((x) => [String(x._id), x]));
+    const umap = new Map(users.map((u) => [String(u._id), u]));
+    const meId = String(me);
+    const mine = co.members.find((m) => String(m.user) === meId);
+    const myTest = mine ? tmap.get(String(mine.test)) : null;
+    const iDone = myTest?.status === "finished";
+    const expired = now() >= new Date(co.expiresAt);
+    const people = co.members.map((m, i) => {
+      const x = tmap.get(String(m.test));
+      const you = String(m.user) === meId;
+      const answered = x ? x.items.filter((it) => it.answer !== null && it.answer !== undefined).length : 0;
+      const p = {
+        key: `p${i}`, name: you ? "You" : firstName(umap.get(String(m.user))), you, owner: String(m.user) === String(co.owner),
+        status: !x ? "removed" : x.status === "finished" ? "finished" : answered ? "in_progress" : "not_started", answered,
+      };
+      // Scores only for people who have finished, and only to someone who has finished too.
+      if (iDone && x?.status === "finished") {
+        p.correct = x.score?.correct || 0;
+        p.pct = pct(p.correct, x.items.length);
+        p.avgTimeMs = x.items.length ? Math.round(x.items.reduce((s, it) => s + (it.timeMs || 0), 0) / x.items.length) : 0;
+      }
+      return p;
+    });
+    const view = {
+      code, label: co.label, mode: co.mode, step: co.step, total: co.total, timeLimitMs: co.timeLimitMs,
+      createdAt: co.createdAt, expiresAt: co.expiresAt, expired, full: co.members.length >= CO_MAX, max: CO_MAX,
+      open: !expired && co.members.length < CO_MAX,
+      ownerName: firstName(umap.get(String(co.owner))), ownerIsYou: String(co.owner) === meId,
+      people,
+      you: mine ? { testId: String(mine.test), status: people.find((p) => p.you).status, current: myTest?.current || 0 } : null,
+      compare: null,
+    };
+    if (iDone) {
+      const qmap = await loadQuestions(myTest.items.map((it) => it.q));
+      const done = co.members.map((m, i) => ({ i, x: tmap.get(String(m.test)) })).filter((d) => d.x?.status === "finished");
+      const items = myTest.items.map((it, k) => {
+        const q = qmap.get(String(it.q));
+        const ci = q ? q.options.indexOf(q.correctAnswer) : null;
+        const answers = done.map(({ i, x }) => {
+          const a = x.items[k]?.answer;
+          const answer = a === undefined ? null : a;
+          return { key: `p${i}`, answer, correct: answer === null ? null : answer === ci, timeMs: x.items[k]?.timeMs || 0 };
+        });
+        const right = answers.filter((a) => a.correct === true).length;
+        const meAns = answers.find((a) => a.key === people.find((p) => p.you).key);
+        return {
+          index: k, qid: it.qid, systemName: nameOf(SYSTEMS, it.system), topicName: nameOf(TOPICS, it.topic),
+          stem: q ? shortStem(q.questionText) : "This question has been removed.", options: q ? q.options : [], correctIndex: ci,
+          answers,
+          group: right === answers.length ? "all_right" : right === 0 ? "all_missed" : meAns?.correct ? "split" : "you_missed",
+        };
+      });
+      const n = (g) => items.filter((x) => x.group === g).length;
+      view.compare = {
+        finished: done.length,
+        items,
+        counts: { all: items.length, all_missed: n("all_missed"), you_missed: n("you_missed"), split: n("split"), all_right: n("all_right") },
+      };
+    }
+    return view;
+  }
+
+  router.get("/co", wrap(async (req, res) => {
+    needCo();
+    const list = await UsmleCoBlock.find({ "members.user": req.userId }).sort({ createdAt: -1 }).limit(30).lean();
+    const meId = String(req.userId);
+    const myTests = list.map((co) => co.members.find((m) => String(m.user) === meId)?.test).filter(Boolean);
+    const tests = await UsmleTest.find({ _id: { $in: myTests } }).select("_id status").lean();
+    const st = new Map(tests.map((x) => [String(x._id), x.status]));
+    res.json({
+      coblocks: list.map((co) => {
+        const m = co.members.find((x) => String(x.user) === meId);
+        return {
+          code: co.code, label: co.label, mode: co.mode, total: co.total, people: co.members.length, owner: String(co.owner) === meId,
+          createdAt: co.createdAt, expiresAt: co.expiresAt, open: now() < new Date(co.expiresAt) && co.members.length < CO_MAX,
+          finished: st.get(String(m?.test)) === "finished",
+        };
+      }),
+    });
+  }));
+
+  // Share one of your practice blocks (new or finished) as a Co-Block.
+  router.post("/co", wrap(async (req, res) => {
+    needCo();
+    const b = req.body || {};
+    if (!isId(b.testId)) throw httpError(400, "Pick a block to share.");
+    const test = await UsmleTest.findOne({ _id: b.testId, user: req.userId }).lean();
+    if (!test) throw httpError(404, "Block not found.");
+    if (test.kind !== "practice" || test.filters?.by === "twin") throw httpError(400, "Only practice blocks can be shared.");
+    if (test.coCode) return res.json(await coView(test.coCode, req.userId));
+    const code = await newCoCode();
+    const claimed = await UsmleTest.findOneAndUpdate({ _id: test._id, user: req.userId, coCode: null }, { $set: { coCode: code } }, { returnDocument: "after" }).lean();
+    if (!claimed) {
+      const again = await UsmleTest.findOne({ _id: test._id, user: req.userId }).select("coCode").lean();
+      return res.json(await coView(again.coCode, req.userId));
+    }
+    const at = now();
+    try {
+      await UsmleCoBlock.create({
+        code, owner: req.userId, step: test.step, mode: test.mode, label: test.label, total: test.items.length,
+        timeLimitMs: test.timeLimitMs ?? null, expiresAt: new Date(at.getTime() + CO_HOURS * 3600000),
+        members: [{ user: req.userId, test: test._id, joinedAt: at }],
+      });
+    } catch (e) {
+      await UsmleTest.updateOne({ _id: test._id, user: req.userId }, { $set: { coCode: null } });
+      throw e;
+    }
+    res.status(201).json(await coView(code, req.userId));
+  }));
+
+  router.get("/co/:code", wrap(async (req, res) => {
+    needCo();
+    const code = coCodeOf(req.params.code);
+    if (!code) throw httpError(404, "No Co-Block with this code. Check the letters and try again.");
+    res.json(await coView(code, req.userId));
+  }));
+
+  // Join: your own copy of the block, same questions in the same order, same mode and clock.
+  router.post("/co/:code/join", wrap(async (req, res) => {
+    needCo();
+    const code = coCodeOf(req.params.code);
+    const co = code ? await UsmleCoBlock.findOne({ code }).lean() : null;
+    if (!co) throw httpError(404, "No Co-Block with this code. Check the letters and try again.");
+    const meId = String(req.userId);
+    const mine = co.members.find((m) => String(m.user) === meId);
+    if (mine) return res.json({ testId: String(mine.test), joined: false });
+    if (now() >= new Date(co.expiresAt)) throw httpError(410, `This Co-Block closed. Codes stay open for ${CO_HOURS} hours.`, { reason: "expired" });
+    if (co.members.length >= CO_MAX) throw httpError(409, `This Co-Block is full (${CO_MAX} people).`, { reason: "full" });
+    const src = await UsmleTest.findById(co.members[0].test).select("items").lean();
+    if (!src) throw httpError(404, "The shared block was removed.");
+    const items = src.items.map((x) => ({ q: x.q, qid: x.qid, system: x.system, topic: x.topic, subject: x.subject }));
+    const test = await UsmleTest.create({
+      user: req.userId, step: co.step, mode: co.mode, kind: "practice", label: co.label, filters: { by: "co", code },
+      items, timeLimitMs: co.timeLimitMs ?? null, startedAt: now(), coCode: code,
+    });
+    const added = await UsmleCoBlock.findOneAndUpdate(
+      { _id: co._id, "members.user": { $ne: req.userId } },
+      { $push: { members: { user: req.userId, test: test._id, joinedAt: now() } } },
+      { returnDocument: "after" },
+    ).lean();
+    if (!added) {
+      // A second tap that raced the first: keep the first copy.
+      await UsmleTest.deleteOne({ _id: test._id, user: req.userId });
+      const again = await UsmleCoBlock.findOne({ code }).lean();
+      const m = again.members.find((x) => String(x.user) === meId);
+      return res.json({ testId: String(m.test), joined: false });
+    }
+    await markPending(req.userId, co.step, items.map((x) => ({ _id: x.q, qid: x.qid, system: x.system, topic: x.topic, subject: x.subject })));
+    res.status(201).json({ testId: String(test._id), joined: true });
+  }));
+
   // ---------- Self-assessment: 4 timed blocks of unused questions, explanations after the last ----------
   async function assessmentView(user, aid) {
     const blocks = await UsmleTest.find({ user, assessment: aid }).sort({ block: 1 }).lean();
@@ -1186,6 +1365,7 @@ function createDefaultUsmleRouter() {
     UsmleCard: require("../models/UsmleCard"),
     UsmleReport: require("../models/UsmleReport"),
     UsmleNote: require("../models/UsmleNote"),
+    UsmleCoBlock: require("../models/UsmleCoBlock"),
     User: require("../models/User"),
   });
 }

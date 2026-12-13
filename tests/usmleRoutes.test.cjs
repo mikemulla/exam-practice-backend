@@ -14,7 +14,8 @@ let idSeq = 0;
 const newId = () => (++idSeq).toString(16).padStart(24, 'a');
 
 // ---- a small in-memory stand-in for a Mongoose model ----
-const get = (o, path) => path.split('.').reduce((v, k) => (v == null ? undefined : v[k]), o);
+// A path through an array of objects (members.user) gives the list of values, as Mongo matches it.
+const get = (o, path) => path.split('.').reduce((v, k) => (v == null ? undefined : Array.isArray(v) && !/^\d+$/.test(k) ? v.map((e) => e?.[k]) : v[k]), o);
 function put(o, path, val) {
   const keys = path.split('.');
   let cur = o;
@@ -30,9 +31,11 @@ function matches(d, f) {
       if ('$lte' in v && !(new Date(x) <= new Date(v.$lte))) return false;
       if ('$gte' in v && !(new Date(x) >= new Date(v.$gte))) return false;
       if ('$gt' in v && !(Number(x) > Number(v.$gt))) return false;
+      if ('$ne' in v && (Array.isArray(x) ? x.some((y) => same(y, v.$ne)) : same(x, v.$ne))) return false;
       return true;
     }
     if (v === null) return x == null;
+    if (Array.isArray(x)) return x.some((y) => same(y, v));
     return same(x, v);
   });
 }
@@ -52,6 +55,7 @@ function model(defaults = () => ({})) {
     for (const [k, v] of Object.entries(u.$set || {})) put(d, k, clone(v));
     if (inserting) for (const [k, v] of Object.entries(u.$setOnInsert || {})) put(d, k, clone(v));
     for (const [k, v] of Object.entries(u.$inc || {})) put(d, k, (get(d, k) || 0) + v);
+    for (const [k, v] of Object.entries(u.$push || {})) put(d, k, [...(get(d, k) || []), clone(v)]);
     d.updatedAt = new Date(Date.now() + docs.length);
   }
   function upsertDoc(f) {
@@ -83,6 +87,7 @@ function model(defaults = () => ({})) {
       apply(d, u, inserting);
       return {};
     },
+    async deleteOne(f) { const i = docs.findIndex((x) => matches(x, f)); if (i >= 0) docs.splice(i, 1); return { deletedCount: i >= 0 ? 1 : 0 }; },
     async deleteMany(f) { let n = 0; for (let i = docs.length - 1; i >= 0; i--) if (matches(docs[i], f)) { docs.splice(i, 1); n++; } return { deletedCount: n }; },
   };
 }
@@ -113,9 +118,10 @@ async function fixture(t, opts = {}) {
     UsmleCard: model(() => ({ interval: 0, ease: 2.5, reps: 0, lapses: 0, reviews: 0, passes: 0, front: '', back: '', step: 'step1' })),
     UsmleReport: model(() => ({ status: 'open', message: '', adminNote: '', resolvedAt: null })),
     UsmleNote: model(() => ({ note: '', tableSaved: false, objectiveSaved: false, step: 'step1' })),
+    UsmleCoBlock: model(() => ({ members: [], step: 'step1' })),
     User: model(),
   };
-  M.User.docs.push({ _id: 'b'.repeat(24), fullName: 'Ada Okafor', email: 'ada@example.com' });
+  M.User.docs.push({ _id: 'b'.repeat(24), fullName: 'Ada Okafor', email: 'ada@example.com' }, { _id: 'c'.repeat(24), fullName: 'Tolu Bello', email: 'tolu@example.com' }, { _id: 'd'.repeat(24), fullName: 'Bayo Ade', email: 'bayo@example.com' });
   let clock = new Date('2026-12-14T09:00:00Z');
   const app = express(); app.use(express.json({ limit: '8mb' }));
   app.use('/api/usmle', createUsmleRouter({ ...M, now: () => clock, random: () => 0.42, assessment: opts.assessment || { blocks: 2, perBlock: 3, minutesPerBlock: 10 } }));
@@ -124,7 +130,7 @@ async function fixture(t, opts = {}) {
   const base = `http://127.0.0.1:${server.address().port}/api/usmle`;
   const token = (claims) => 'Bearer ' + jwt.sign(claims, process.env.JWT_SECRET);
   const call = async (method, path, body, who = 'u1') => {
-    const auth = who === 'admin' ? token({ role: 'admin' }) : token({ userId: who === 'u1' ? 'b'.repeat(24) : 'c'.repeat(24), role: 'user' });
+    const auth = who === 'admin' ? token({ role: 'admin' }) : token({ userId: who === 'u1' ? 'b'.repeat(24) : who === 'u3' ? 'd'.repeat(24) : 'c'.repeat(24), role: 'user' });
     const r = await fetch(base + path, { method, headers: { 'Content-Type': 'application/json', Authorization: auth }, body: body ? JSON.stringify(body) : undefined });
     return { status: r.status, body: await r.json() };
   };
@@ -529,4 +535,78 @@ test('why your pick was tempting, and a twin question that returns to the block'
   const none = await f.call('POST', '/tests', { by: 'twin', qid: src.qid });
   assert.equal(none.status, 400);
   assert.equal(none.body.reason, 'no_twin');
+});
+
+test('Co-Block: share by code, friends get the same block, answers stay hidden until each finishes, then compare', async (t) => {
+  const f = await seeded(t);
+  const mk = await f.call('POST', '/tests', { mode: 'timed', by: 'system', systems: ['cardiovascular'], count: 3 });
+  const ownTest = mk.body.id;
+  assert.equal((await f.call('POST', '/co', { testId: ownTest }, 'u2')).status, 404, 'only your own block');
+  const shared = await f.call('POST', '/co', { testId: ownTest });
+  assert.equal(shared.status, 201);
+  const code = shared.body.code;
+  assert.match(code, /^[A-HJ-NP-Z2-9]{6}$/);
+  assert.equal(shared.body.total, 3);
+  assert.equal(shared.body.open, true);
+  assert.equal(shared.body.ownerIsYou, true);
+  assert.equal((await f.call('POST', '/co', { testId: ownTest })).body.code, code, 'sharing again keeps the same code');
+  assert.equal((await f.call('GET', `/tests/${ownTest}`)).body.coCode, code);
+
+  // a friend sees the invite, joins and gets the same questions in the same order and clock
+  const lobby = await f.call('GET', `/co/${code.toLowerCase()}`, null, 'u2');
+  assert.equal(lobby.body.ownerName, 'Ada');
+  assert.equal(lobby.body.you, null);
+  assert.equal(lobby.body.compare, null);
+  const join = await f.call('POST', `/co/${code}/join`, null, 'u2');
+  assert.equal(join.status, 201);
+  const friendTest = (await f.call('GET', `/tests/${join.body.testId}`, null, 'u2')).body;
+  assert.deepEqual(friendTest.items.map((x) => x.qid), mk.body.items.map((x) => x.qid));
+  assert.equal(friendTest.mode, 'timed');
+  assert.equal(friendTest.timeLimitMs, mk.body.timeLimitMs);
+  assert.equal(friendTest.coCode, code);
+  assert.equal((await f.call('POST', `/co/${code}/join`, null, 'u2')).body.testId, join.body.testId, 'joining twice opens the same block');
+  assert.equal((await f.call('GET', '/overview', null, 'u2')).body.coToDo, 1);
+
+  // the owner finishes first: no one else's answers yet
+  await f.call('PUT', `/tests/${ownTest}/items/0`, { answer: 3, timeMs: 50000 });
+  await f.call('PUT', `/tests/${ownTest}/items/1`, { answer: 2, timeMs: 70000 });
+  await f.call('POST', `/tests/${ownTest}/finish`);
+  const friendWaiting = await f.call('GET', `/co/${code}`, null, 'u2');
+  assert.equal(friendWaiting.body.compare, null, 'the friend has not finished, so sees nothing');
+  assert.equal(friendWaiting.body.people[0].status, 'finished');
+  assert.equal('pct' in friendWaiting.body.people[0], false, "no scores before you finish");
+  const ownerAlone = await f.call('GET', `/co/${code}`);
+  assert.equal(ownerAlone.body.compare.finished, 1);
+  assert.equal(ownerAlone.body.people[1].status, 'not_started');
+
+  // the friend finishes: both see a side-by-side comparison
+  await f.call('PUT', `/tests/${join.body.testId}/items/0`, { answer: 3, timeMs: 40000 }, 'u2');
+  await f.call('PUT', `/tests/${join.body.testId}/items/1`, { answer: 3, timeMs: 60000 }, 'u2');
+  await f.call('PUT', `/tests/${join.body.testId}/items/2`, { answer: 1, timeMs: 30000 }, 'u2');
+  await f.call('POST', `/tests/${join.body.testId}/finish`, null, 'u2');
+  const cmp = (await f.call('GET', `/co/${code}`)).body;
+  assert.equal(cmp.compare.finished, 2);
+  assert.deepEqual(cmp.people.map((p) => [p.name, p.correct, p.pct]), [['You', 1, 33], ['Tolu', 2, 67]]);
+  assert.deepEqual(cmp.compare.items.map((x) => x.group), ['all_right', 'you_missed', 'all_missed']);
+  assert.deepEqual(cmp.compare.counts, { all: 3, all_missed: 1, you_missed: 1, split: 0, all_right: 1 });
+  assert.deepEqual(cmp.compare.items[1].answers.map((a) => [a.key, a.answer, a.correct]), [['p0', 2, false], ['p1', 3, true]]);
+  assert.equal(cmp.compare.items[2].answers[0].answer, null, 'omitted');
+  assert.ok(cmp.compare.items[0].stem.length > 20 && cmp.compare.items[0].stem.length <= 151);
+  const tolusView = (await f.call('GET', `/co/${code}`, null, 'u2')).body;
+  assert.equal(tolusView.compare.items[1].group, 'split', 'from Tolu’s side she was right and Ada was not');
+  assert.equal(tolusView.people[0].name, 'Ada');
+
+  // my list, the 24-hour window and bad codes
+  const mine = (await f.call('GET', '/co')).body.coblocks;
+  assert.deepEqual(mine.map((c) => [c.code, c.people, c.owner, c.finished]), [[code, 2, true, true]]);
+  f.tick(25 * 3600 * 1000);
+  const late = await f.call('POST', `/co/${code}/join`, null, 'u3');
+  assert.equal(late.status, 410);
+  assert.equal(late.body.reason, 'expired');
+  assert.equal((await f.call('GET', `/co/${code}`, null, 'u3')).body.open, false);
+  assert.equal((await f.call('GET', '/co/ABC'))?.status, 404);
+  assert.equal((await f.call('GET', '/co/ZZZZZZ')).status, 404);
+  const asmt = f.M.UsmleTest.docs.find((d) => d._id === ownTest);
+  asmt.kind = 'assessment'; asmt.coCode = null;
+  assert.equal((await f.call('POST', '/co', { testId: ownTest })).status, 400, 'assessment blocks are not shared');
 });

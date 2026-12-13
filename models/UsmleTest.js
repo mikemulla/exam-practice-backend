@@ -37,6 +37,7 @@ const usmleTestSchema = new mongoose.Schema(
     timeUsedMs: { type: Number, default: 0 },
     assessment: { type: mongoose.Schema.Types.ObjectId, default: null }, // shared by the blocks of one self-assessment
     block: { type: Number, default: null },
+    coCode: { type: String, default: null }, // set when the block is part of a Co-Block
     score: { correct: { type: Number, default: 0 }, total: { type: Number, default: 0 } },
     startedAt: { type: Date, default: Date.now },
     finishedAt: { type: Date, default: null },
