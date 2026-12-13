@@ -1,0 +1,1195 @@
+{
+ "version": 1,
+ "source": "NBME laboratory reference values, conventional and SI, checked 13 Dec 2026",
+ "derived": [
+  {
+   "id": "anion-gap",
+   "name": "Anion gap",
+   "formula": "Sodium - (Chloride + Bicarbonate)",
+   "note": "No NBME range; check the arithmetic only"
+  }
+ ],
+ "tests": [
+  {
+   "id": "sodium",
+   "section": "Serum: general chemistry",
+   "name": "Sodium",
+   "low": 136,
+   "high": 146,
+   "unit": "mEq/L",
+   "aliases": [
+    "Na+"
+   ],
+   "si": "136–146 mmol/L",
+   "tab": "serum",
+   "display": "136–146 mEq/L"
+  },
+  {
+   "id": "potassium",
+   "section": "Serum: general chemistry",
+   "name": "Potassium",
+   "low": 3.5,
+   "high": 5.0,
+   "unit": "mEq/L",
+   "aliases": [
+    "K+"
+   ],
+   "si": "3.5–5.0 mmol/L",
+   "tab": "serum",
+   "display": "3.5–5.0 mEq/L"
+  },
+  {
+   "id": "chloride",
+   "section": "Serum: general chemistry",
+   "name": "Chloride",
+   "low": 95,
+   "high": 105,
+   "unit": "mEq/L",
+   "aliases": [
+    "Cl-"
+   ],
+   "si": "95–105 mmol/L",
+   "tab": "serum",
+   "display": "95–105 mEq/L"
+  },
+  {
+   "id": "bicarbonate",
+   "section": "Serum: general chemistry",
+   "name": "Bicarbonate",
+   "low": 22,
+   "high": 28,
+   "unit": "mEq/L",
+   "aliases": [
+    "HCO3-"
+   ],
+   "si": "22–28 mmol/L",
+   "tab": "serum",
+   "display": "22–28 mEq/L"
+  },
+  {
+   "id": "urea-nitrogen",
+   "section": "Serum: general chemistry",
+   "name": "Urea nitrogen",
+   "low": 7,
+   "high": 18,
+   "unit": "mg/dL",
+   "aliases": [
+    "BUN"
+   ],
+   "si": "2.5–6.4 mmol/L",
+   "tab": "serum",
+   "display": "7–18 mg/dL"
+  },
+  {
+   "id": "creatinine",
+   "section": "Serum: general chemistry",
+   "name": "Creatinine",
+   "low": 0.6,
+   "high": 1.2,
+   "unit": "mg/dL",
+   "si": "53–106 µmol/L",
+   "tab": "serum",
+   "display": "0.6–1.2 mg/dL"
+  },
+  {
+   "id": "glucose-fasting",
+   "section": "Serum: general chemistry",
+   "name": "Glucose, fasting",
+   "low": 70,
+   "high": 100,
+   "unit": "mg/dL",
+   "si": "3.8–5.6 mmol/L",
+   "tab": "serum",
+   "display": "70–100 mg/dL"
+  },
+  {
+   "id": "glucose-random",
+   "section": "Serum: general chemistry",
+   "name": "Glucose, random",
+   "low": null,
+   "high": 140,
+   "unit": "mg/dL",
+   "cmp": "<",
+   "display": "<140 mg/dL",
+   "si": "<7.77 mmol/L",
+   "tab": "serum"
+  },
+  {
+   "id": "calcium",
+   "section": "Serum: general chemistry",
+   "name": "Calcium",
+   "low": 8.4,
+   "high": 10.2,
+   "unit": "mg/dL",
+   "aliases": [
+    "Ca2+"
+   ],
+   "si": "2.1–2.6 mmol/L",
+   "tab": "serum",
+   "display": "8.4–10.2 mg/dL"
+  },
+  {
+   "id": "magnesium",
+   "section": "Serum: general chemistry",
+   "name": "Magnesium",
+   "low": 1.5,
+   "high": 2.0,
+   "unit": "mg/dL",
+   "aliases": [
+    "Mg2+"
+   ],
+   "si": "0.75–1.0 mmol/L",
+   "tab": "serum",
+   "display": "1.5–2.0 mg/dL"
+  },
+  {
+   "id": "phosphorus-inorganic",
+   "section": "Serum: general chemistry",
+   "name": "Phosphorus (inorganic)",
+   "low": 3.0,
+   "high": 4.5,
+   "unit": "mg/dL",
+   "si": "1.0–1.5 mmol/L",
+   "tab": "serum",
+   "display": "3.0–4.5 mg/dL"
+  },
+  {
+   "id": "osmolality",
+   "section": "Serum: general chemistry",
+   "name": "Osmolality",
+   "low": 275,
+   "high": 295,
+   "unit": "mOsmol/kg H2O",
+   "si": "275–295 mOsmol/kg H2O",
+   "tab": "serum",
+   "display": "275–295 mOsmol/kg H2O"
+  },
+  {
+   "id": "uric-acid",
+   "section": "Serum: general chemistry",
+   "name": "Uric acid",
+   "low": 3.0,
+   "high": 8.2,
+   "unit": "mg/dL",
+   "si": "0.18–0.48 mmol/L",
+   "tab": "serum",
+   "display": "3.0–8.2 mg/dL"
+  },
+  {
+   "id": "alanine-aminotransferase-alt",
+   "section": "Serum: liver and pancreas",
+   "name": "Alanine aminotransferase (ALT)",
+   "low": 10,
+   "high": 40,
+   "unit": "U/L",
+   "aliases": [
+    "ALT"
+   ],
+   "si": "10–40 U/L",
+   "tab": "serum",
+   "display": "10–40 U/L"
+  },
+  {
+   "id": "aspartate-aminotransferase-ast",
+   "section": "Serum: liver and pancreas",
+   "name": "Aspartate aminotransferase (AST)",
+   "low": 12,
+   "high": 38,
+   "unit": "U/L",
+   "aliases": [
+    "AST"
+   ],
+   "si": "12–38 U/L",
+   "tab": "serum",
+   "display": "12–38 U/L"
+  },
+  {
+   "id": "alkaline-phosphatase",
+   "section": "Serum: liver and pancreas",
+   "name": "Alkaline phosphatase",
+   "low": 25,
+   "high": 100,
+   "unit": "U/L",
+   "si": "25–100 U/L",
+   "tab": "serum",
+   "display": "25–100 U/L"
+  },
+  {
+   "id": "amylase",
+   "section": "Serum: liver and pancreas",
+   "name": "Amylase",
+   "low": 25,
+   "high": 125,
+   "unit": "U/L",
+   "si": "25–125 U/L",
+   "tab": "serum",
+   "display": "25–125 U/L"
+  },
+  {
+   "id": "bilirubin-total",
+   "section": "Serum: liver and pancreas",
+   "name": "Bilirubin, total",
+   "low": 0.1,
+   "high": 1.0,
+   "unit": "mg/dL",
+   "si": "2–17 µmol/L",
+   "tab": "serum",
+   "display": "0.1–1.0 mg/dL"
+  },
+  {
+   "id": "bilirubin-direct",
+   "section": "Serum: liver and pancreas",
+   "name": "Bilirubin, direct",
+   "low": 0.0,
+   "high": 0.3,
+   "unit": "mg/dL",
+   "si": "0–5 µmol/L",
+   "tab": "serum",
+   "display": "0.0–0.3 mg/dL"
+  },
+  {
+   "id": "total-protein",
+   "section": "Serum: liver and pancreas",
+   "name": "Total protein",
+   "low": 6.0,
+   "high": 7.8,
+   "unit": "g/dL",
+   "si": "60–78 g/L",
+   "tab": "serum",
+   "display": "6.0–7.8 g/dL"
+  },
+  {
+   "id": "albumin",
+   "section": "Serum: liver and pancreas",
+   "name": "Albumin",
+   "low": 3.5,
+   "high": 5.5,
+   "unit": "g/dL",
+   "si": "35–55 g/L",
+   "tab": "serum",
+   "display": "3.5–5.5 g/dL"
+  },
+  {
+   "id": "globulin",
+   "section": "Serum: liver and pancreas",
+   "name": "Globulin",
+   "low": 2.3,
+   "high": 3.5,
+   "unit": "g/dL",
+   "si": "23–35 g/L",
+   "tab": "serum",
+   "display": "2.3–3.5 g/dL"
+  },
+  {
+   "id": "cholesterol-total",
+   "section": "Serum: lipids",
+   "name": "Cholesterol, total",
+   "low": null,
+   "high": 200,
+   "unit": "mg/dL",
+   "cmp": "<",
+   "display": "<200 mg/dL (high: >240)",
+   "si": "<5.2 mmol/L",
+   "tab": "serum"
+  },
+  {
+   "id": "hdl-cholesterol",
+   "section": "Serum: lipids",
+   "name": "HDL cholesterol",
+   "low": 40,
+   "high": 60,
+   "unit": "mg/dL",
+   "si": "1.0–1.6 mmol/L",
+   "tab": "serum",
+   "display": "40–60 mg/dL"
+  },
+  {
+   "id": "ldl-cholesterol",
+   "section": "Serum: lipids",
+   "name": "LDL cholesterol",
+   "low": null,
+   "high": 160,
+   "unit": "mg/dL",
+   "cmp": "<",
+   "display": "<160 mg/dL",
+   "si": "<4.2 mmol/L",
+   "tab": "serum"
+  },
+  {
+   "id": "triglycerides",
+   "section": "Serum: lipids",
+   "name": "Triglycerides",
+   "low": null,
+   "high": 150,
+   "unit": "mg/dL",
+   "cmp": "<",
+   "display": "<150 mg/dL (borderline: 151–199)",
+   "si": "<1.70 mmol/L",
+   "tab": "serum"
+  },
+  {
+   "id": "ferritin-male",
+   "section": "Serum: iron studies",
+   "name": "Ferritin",
+   "low": 20,
+   "high": 250,
+   "unit": "ng/mL",
+   "sex": "male",
+   "si": "20–250 µg/L",
+   "tab": "serum",
+   "display": "20–250 ng/mL"
+  },
+  {
+   "id": "ferritin-female",
+   "section": "Serum: iron studies",
+   "name": "Ferritin",
+   "low": 10,
+   "high": 120,
+   "unit": "ng/mL",
+   "sex": "female",
+   "si": "10–120 µg/L",
+   "tab": "serum",
+   "display": "10–120 ng/mL"
+  },
+  {
+   "id": "iron-male",
+   "section": "Serum: iron studies",
+   "name": "Iron",
+   "low": 65,
+   "high": 175,
+   "unit": "µg/dL",
+   "sex": "male",
+   "si": "11.6–31.3 µmol/L",
+   "tab": "serum",
+   "display": "65–175 µg/dL"
+  },
+  {
+   "id": "iron-female",
+   "section": "Serum: iron studies",
+   "name": "Iron",
+   "low": 50,
+   "high": 170,
+   "unit": "µg/dL",
+   "sex": "female",
+   "si": "9.0–30.4 µmol/L",
+   "tab": "serum",
+   "display": "50–170 µg/dL"
+  },
+  {
+   "id": "total-iron-binding-capacity",
+   "section": "Serum: iron studies",
+   "name": "Total iron-binding capacity",
+   "low": 250,
+   "high": 400,
+   "unit": "µg/dL",
+   "aliases": [
+    "TIBC"
+   ],
+   "si": "44.8–71.6 µmol/L",
+   "tab": "serum",
+   "display": "250–400 µg/dL"
+  },
+  {
+   "id": "transferrin",
+   "section": "Serum: iron studies",
+   "name": "Transferrin",
+   "low": 200,
+   "high": 360,
+   "unit": "mg/dL",
+   "si": "2.0–3.6 g/L",
+   "tab": "serum",
+   "display": "200–360 mg/dL"
+  },
+  {
+   "id": "tsh",
+   "section": "Serum: endocrine",
+   "name": "TSH",
+   "low": 0.4,
+   "high": 4.0,
+   "unit": "µU/mL",
+   "si": "0.4–4.0 mIU/L",
+   "tab": "serum",
+   "display": "0.4–4.0 µU/mL"
+  },
+  {
+   "id": "free-t4",
+   "section": "Serum: endocrine",
+   "name": "Free T4",
+   "low": 0.9,
+   "high": 1.7,
+   "unit": "ng/dL",
+   "si": "12.0–21.9 pmol/L",
+   "tab": "serum",
+   "display": "0.9–1.7 ng/dL"
+  },
+  {
+   "id": "thyroxine-t4",
+   "section": "Serum: endocrine",
+   "name": "Thyroxine (T4)",
+   "low": 5,
+   "high": 12,
+   "unit": "µg/dL",
+   "si": "64–155 nmol/L",
+   "tab": "serum",
+   "display": "5–12 µg/dL"
+  },
+  {
+   "id": "triiodothyronine-t3",
+   "section": "Serum: endocrine",
+   "name": "Triiodothyronine (T3)",
+   "low": 100,
+   "high": 200,
+   "unit": "ng/dL",
+   "si": "1.5–3.1 nmol/L",
+   "tab": "serum",
+   "display": "100–200 ng/dL"
+  },
+  {
+   "id": "t3-resin-uptake",
+   "section": "Serum: endocrine",
+   "name": "T3 resin uptake",
+   "low": 25,
+   "high": 35,
+   "unit": "%",
+   "si": "0.25–0.35",
+   "tab": "serum",
+   "display": "25–35 %"
+  },
+  {
+   "id": "intact-pth",
+   "section": "Serum: endocrine",
+   "name": "Intact PTH",
+   "low": 10,
+   "high": 60,
+   "unit": "pg/mL",
+   "aliases": [
+    "PTH"
+   ],
+   "si": "10–60 ng/L",
+   "tab": "serum",
+   "display": "10–60 pg/mL"
+  },
+  {
+   "id": "cortisol-0800-h",
+   "section": "Serum: endocrine",
+   "name": "Cortisol, 0800 h",
+   "low": 5,
+   "high": 23,
+   "unit": "µg/dL",
+   "si": "138–635 nmol/L",
+   "tab": "serum",
+   "display": "5–23 µg/dL"
+  },
+  {
+   "id": "cortisol-1600-h",
+   "section": "Serum: endocrine",
+   "name": "Cortisol, 1600 h",
+   "low": 3,
+   "high": 15,
+   "unit": "µg/dL",
+   "si": "82–413 nmol/L",
+   "tab": "serum",
+   "display": "3–15 µg/dL"
+  },
+  {
+   "id": "prolactin-male",
+   "section": "Serum: endocrine",
+   "name": "Prolactin",
+   "low": null,
+   "high": 17,
+   "unit": "ng/mL",
+   "sex": "male",
+   "cmp": "<",
+   "si": "<17 µg/L",
+   "tab": "serum",
+   "display": ""
+  },
+  {
+   "id": "prolactin-female",
+   "section": "Serum: endocrine",
+   "name": "Prolactin",
+   "low": null,
+   "high": 25,
+   "unit": "ng/mL",
+   "sex": "female",
+   "cmp": "<",
+   "si": "<25 µg/L",
+   "tab": "serum",
+   "display": ""
+  },
+  {
+   "id": "fsh-male",
+   "section": "Serum: endocrine",
+   "name": "FSH",
+   "low": 4,
+   "high": 25,
+   "unit": "mIU/mL",
+   "sex": "male",
+   "si": "4–25 IU/L",
+   "tab": "serum",
+   "display": "4–25 mIU/mL"
+  },
+  {
+   "id": "fsh-premenopause-female",
+   "section": "Serum: endocrine",
+   "name": "FSH, premenopause",
+   "low": 4,
+   "high": 30,
+   "unit": "mIU/mL",
+   "sex": "female",
+   "si": "4–30 IU/L",
+   "tab": "serum",
+   "display": "4–30 mIU/mL"
+  },
+  {
+   "id": "fsh-postmenopause-female",
+   "section": "Serum: endocrine",
+   "name": "FSH, postmenopause",
+   "low": 40,
+   "high": 250,
+   "unit": "mIU/mL",
+   "sex": "female",
+   "si": "40–250 IU/L",
+   "tab": "serum",
+   "display": "40–250 mIU/mL"
+  },
+  {
+   "id": "lh-male",
+   "section": "Serum: endocrine",
+   "name": "LH",
+   "low": 6,
+   "high": 23,
+   "unit": "mIU/mL",
+   "sex": "male",
+   "si": "6–23 IU/L",
+   "tab": "serum",
+   "display": "6–23 mIU/mL"
+  },
+  {
+   "id": "lh-follicular-phase-female",
+   "section": "Serum: endocrine",
+   "name": "LH, follicular phase",
+   "low": 5,
+   "high": 30,
+   "unit": "mIU/mL",
+   "sex": "female",
+   "si": "5–30 IU/L",
+   "tab": "serum",
+   "display": "5–30 mIU/mL"
+  },
+  {
+   "id": "lh-postmenopause-female",
+   "section": "Serum: endocrine",
+   "name": "LH, postmenopause",
+   "low": 30,
+   "high": 200,
+   "unit": "mIU/mL",
+   "sex": "female",
+   "si": "30–200 IU/L",
+   "tab": "serum",
+   "display": "30–200 mIU/mL"
+  },
+  {
+   "id": "growth-hormone-fasting",
+   "section": "Serum: endocrine",
+   "name": "Growth hormone, fasting",
+   "low": null,
+   "high": 5,
+   "unit": "ng/mL",
+   "cmp": "<",
+   "si": "<5 µg/L",
+   "tab": "serum",
+   "display": ""
+  },
+  {
+   "id": "hemoglobin-a1c",
+   "section": "Serum: endocrine",
+   "name": "Hemoglobin A1c",
+   "low": null,
+   "high": 6,
+   "unit": "%",
+   "cmp": "<=",
+   "display": "≤6%",
+   "si": "≤42 mmol/mol",
+   "tab": "serum"
+  },
+  {
+   "id": "iga",
+   "section": "Serum: immunoglobulins",
+   "name": "IgA",
+   "low": 76,
+   "high": 390,
+   "unit": "mg/dL",
+   "si": "0.76–3.90 g/L",
+   "tab": "serum",
+   "display": "76–390 mg/dL"
+  },
+  {
+   "id": "ige",
+   "section": "Serum: immunoglobulins",
+   "name": "IgE",
+   "low": 0,
+   "high": 380,
+   "unit": "IU/mL",
+   "si": "0–380 kIU/L",
+   "tab": "serum",
+   "display": "0–380 IU/mL"
+  },
+  {
+   "id": "igg",
+   "section": "Serum: immunoglobulins",
+   "name": "IgG",
+   "low": 650,
+   "high": 1500,
+   "unit": "mg/dL",
+   "si": "6.5–15.0 g/L",
+   "tab": "serum",
+   "display": "650–1,500 mg/dL"
+  },
+  {
+   "id": "igm",
+   "section": "Serum: immunoglobulins",
+   "name": "IgM",
+   "low": 50,
+   "high": 300,
+   "unit": "mg/dL",
+   "si": "0.5–3.0 g/L",
+   "tab": "serum",
+   "display": "50–300 mg/dL"
+  },
+  {
+   "id": "creatine-kinase-male",
+   "section": "Serum: other",
+   "name": "Creatine kinase",
+   "low": 25,
+   "high": 90,
+   "unit": "U/L",
+   "sex": "male",
+   "si": "25–90 U/L",
+   "tab": "serum",
+   "display": "25–90 U/L"
+  },
+  {
+   "id": "creatine-kinase-female",
+   "section": "Serum: other",
+   "name": "Creatine kinase",
+   "low": 10,
+   "high": 70,
+   "unit": "U/L",
+   "sex": "female",
+   "si": "10–70 U/L",
+   "tab": "serum",
+   "display": "10–70 U/L"
+  },
+  {
+   "id": "lactate-dehydrogenase",
+   "section": "Serum: other",
+   "name": "Lactate dehydrogenase",
+   "low": 45,
+   "high": 200,
+   "unit": "U/L",
+   "aliases": [
+    "LDH"
+   ],
+   "si": "45–200 U/L",
+   "tab": "serum",
+   "display": "45–200 U/L"
+  },
+  {
+   "id": "troponin-i",
+   "section": "Serum: other",
+   "name": "Troponin I",
+   "low": null,
+   "high": 0.04,
+   "unit": "ng/mL",
+   "cmp": "<=",
+   "display": "≤0.04 ng/mL",
+   "si": "≤0.04 µg/L",
+   "tab": "serum"
+  },
+  {
+   "id": "d-dimer",
+   "section": "Serum: other",
+   "name": "D-dimer",
+   "low": null,
+   "high": 250,
+   "unit": "ng/mL",
+   "cmp": "<=",
+   "display": "≤250 ng/mL",
+   "si": "≤1.4 nmol/L",
+   "tab": "serum"
+  },
+  {
+   "id": "creatinine-clearance-male",
+   "section": "Serum: other",
+   "name": "Creatinine clearance",
+   "low": 97,
+   "high": 137,
+   "unit": "mL/min",
+   "sex": "male",
+   "si": "97–137 mL/min",
+   "tab": "serum",
+   "display": "97–137 mL/min"
+  },
+  {
+   "id": "creatinine-clearance-female",
+   "section": "Serum: other",
+   "name": "Creatinine clearance",
+   "low": 88,
+   "high": 128,
+   "unit": "mL/min",
+   "sex": "female",
+   "si": "88–128 mL/min",
+   "tab": "serum",
+   "display": "88–128 mL/min"
+  },
+  {
+   "id": "ph",
+   "section": "Arterial blood gases (room air)",
+   "name": "pH",
+   "low": 7.35,
+   "high": 7.45,
+   "unit": "",
+   "aliases": [
+    "Arterial pH"
+   ],
+   "si": "7.35–7.45",
+   "tab": "abg",
+   "display": "7.35–7.45"
+  },
+  {
+   "id": "pco2",
+   "section": "Arterial blood gases (room air)",
+   "name": "PCO2",
+   "low": 33,
+   "high": 45,
+   "unit": "mm Hg",
+   "aliases": [
+    "PaCO2"
+   ],
+   "si": "4.4–5.9 kPa",
+   "tab": "abg",
+   "display": "33–45 mm Hg"
+  },
+  {
+   "id": "po2",
+   "section": "Arterial blood gases (room air)",
+   "name": "PO2",
+   "low": 75,
+   "high": 105,
+   "unit": "mm Hg",
+   "aliases": [
+    "PaO2"
+   ],
+   "si": "10.0–14.0 kPa",
+   "tab": "abg",
+   "display": "75–105 mm Hg"
+  },
+  {
+   "id": "hemoglobin-male",
+   "section": "Hematology: complete blood count",
+   "name": "Hemoglobin",
+   "low": 13.5,
+   "high": 17.5,
+   "unit": "g/dL",
+   "sex": "male",
+   "si": "135–175 g/L",
+   "tab": "heme",
+   "display": "13.5–17.5 g/dL"
+  },
+  {
+   "id": "hemoglobin-female",
+   "section": "Hematology: complete blood count",
+   "name": "Hemoglobin",
+   "low": 12.0,
+   "high": 16.0,
+   "unit": "g/dL",
+   "sex": "female",
+   "si": "120–160 g/L",
+   "tab": "heme",
+   "display": "12.0–16.0 g/dL"
+  },
+  {
+   "id": "hematocrit-male",
+   "section": "Hematology: complete blood count",
+   "name": "Hematocrit",
+   "low": 41,
+   "high": 53,
+   "unit": "%",
+   "sex": "male",
+   "si": "0.41–0.53",
+   "tab": "heme",
+   "display": "41–53 %"
+  },
+  {
+   "id": "hematocrit-female",
+   "section": "Hematology: complete blood count",
+   "name": "Hematocrit",
+   "low": 36,
+   "high": 46,
+   "unit": "%",
+   "sex": "female",
+   "si": "0.36–0.46",
+   "tab": "heme",
+   "display": "36–46 %"
+  },
+  {
+   "id": "erythrocyte-count-male",
+   "section": "Hematology: complete blood count",
+   "name": "Erythrocyte count",
+   "low": 4.3,
+   "high": 5.9,
+   "unit": "million/mm3",
+   "sex": "male",
+   "si": "4.3–5.9 × 10¹²/L",
+   "tab": "heme",
+   "display": "4.3–5.9 million/mm3"
+  },
+  {
+   "id": "erythrocyte-count-female",
+   "section": "Hematology: complete blood count",
+   "name": "Erythrocyte count",
+   "low": 3.5,
+   "high": 5.5,
+   "unit": "million/mm3",
+   "sex": "female",
+   "si": "3.5–5.5 × 10¹²/L",
+   "tab": "heme",
+   "display": "3.5–5.5 million/mm3"
+  },
+  {
+   "id": "mean-corpuscular-volume",
+   "section": "Hematology: complete blood count",
+   "name": "Mean corpuscular volume",
+   "low": 80,
+   "high": 100,
+   "unit": "µm3",
+   "aliases": [
+    "MCV"
+   ],
+   "si": "80–100 fL",
+   "tab": "heme",
+   "display": "80–100 µm3"
+  },
+  {
+   "id": "mean-corpuscular-hemoglobin",
+   "section": "Hematology: complete blood count",
+   "name": "Mean corpuscular hemoglobin",
+   "low": 25,
+   "high": 35,
+   "unit": "pg/cell",
+   "aliases": [
+    "MCH"
+   ],
+   "si": "0.39–0.54 fmol/cell",
+   "tab": "heme",
+   "display": "25–35 pg/cell"
+  },
+  {
+   "id": "mean-corpuscular-hemoglobin-concentration",
+   "section": "Hematology: complete blood count",
+   "name": "Mean corpuscular hemoglobin concentration",
+   "low": 31,
+   "high": 36,
+   "unit": "% Hb/cell",
+   "aliases": [
+    "MCHC"
+   ],
+   "si": "4.8–5.6 mmol Hb/L",
+   "tab": "heme",
+   "display": "31–36 % Hb/cell"
+  },
+  {
+   "id": "leukocyte-count",
+   "section": "Hematology: complete blood count",
+   "name": "Leukocyte count",
+   "low": 4500,
+   "high": 11000,
+   "unit": "/mm3",
+   "aliases": [
+    "WBC"
+   ],
+   "si": "4.5–11.0 × 10⁹/L",
+   "tab": "heme",
+   "display": "4,500–11,000 /mm3"
+  },
+  {
+   "id": "neutrophils-segmented",
+   "section": "Hematology: complete blood count",
+   "name": "Neutrophils, segmented",
+   "low": 54,
+   "high": 62,
+   "unit": "%",
+   "si": "0.54–0.62",
+   "tab": "heme",
+   "display": "54–62 %"
+  },
+  {
+   "id": "neutrophils-bands",
+   "section": "Hematology: complete blood count",
+   "name": "Neutrophils, bands",
+   "low": 3,
+   "high": 5,
+   "unit": "%",
+   "si": "0.03–0.05",
+   "tab": "heme",
+   "display": "3–5 %"
+  },
+  {
+   "id": "lymphocytes",
+   "section": "Hematology: complete blood count",
+   "name": "Lymphocytes",
+   "low": 25,
+   "high": 33,
+   "unit": "%",
+   "si": "0.25–0.33",
+   "tab": "heme",
+   "display": "25–33 %"
+  },
+  {
+   "id": "monocytes",
+   "section": "Hematology: complete blood count",
+   "name": "Monocytes",
+   "low": 3,
+   "high": 7,
+   "unit": "%",
+   "si": "0.03–0.07",
+   "tab": "heme",
+   "display": "3–7 %"
+  },
+  {
+   "id": "eosinophils",
+   "section": "Hematology: complete blood count",
+   "name": "Eosinophils",
+   "low": 1,
+   "high": 3,
+   "unit": "%",
+   "si": "0.01–0.03",
+   "tab": "heme",
+   "display": "1–3 %"
+  },
+  {
+   "id": "basophils",
+   "section": "Hematology: complete blood count",
+   "name": "Basophils",
+   "low": 0,
+   "high": 0.75,
+   "unit": "%",
+   "si": "0.00–0.0075",
+   "tab": "heme",
+   "display": "0–0.75 %"
+  },
+  {
+   "id": "platelet-count",
+   "section": "Hematology: complete blood count",
+   "name": "Platelet count",
+   "low": 150000,
+   "high": 400000,
+   "unit": "/mm3",
+   "si": "150–400 × 10⁹/L",
+   "tab": "heme",
+   "display": "150,000–400,000 /mm3"
+  },
+  {
+   "id": "reticulocyte-count",
+   "section": "Hematology: complete blood count",
+   "name": "Reticulocyte count",
+   "low": 0.5,
+   "high": 1.5,
+   "unit": "%",
+   "si": "0.005–0.015",
+   "tab": "heme",
+   "display": "0.5–1.5 %"
+  },
+  {
+   "id": "erythrocyte-sedimentation-rate-male",
+   "section": "Hematology: complete blood count",
+   "name": "Erythrocyte sedimentation rate",
+   "low": 0,
+   "high": 15,
+   "unit": "mm/h",
+   "sex": "male",
+   "si": "0–15 mm/h",
+   "tab": "heme",
+   "display": "0–15 mm/h"
+  },
+  {
+   "id": "erythrocyte-sedimentation-rate-female",
+   "section": "Hematology: complete blood count",
+   "name": "Erythrocyte sedimentation rate",
+   "low": 0,
+   "high": 20,
+   "unit": "mm/h",
+   "sex": "female",
+   "si": "0–20 mm/h",
+   "tab": "heme",
+   "display": "0–20 mm/h"
+  },
+  {
+   "id": "cd4-t-lymphocyte-count",
+   "section": "Hematology: complete blood count",
+   "name": "CD4+ T-lymphocyte count",
+   "low": 500,
+   "high": null,
+   "unit": "/mm3",
+   "cmp": ">=",
+   "display": "≥500/mm3",
+   "si": "≥0.5 × 10⁹/L",
+   "tab": "heme"
+  },
+  {
+   "id": "prothrombin-time",
+   "section": "Hematology: coagulation",
+   "name": "Prothrombin time",
+   "low": 11,
+   "high": 15,
+   "unit": "seconds",
+   "aliases": [
+    "PT"
+   ],
+   "si": "11–15 s",
+   "tab": "heme",
+   "display": "11–15 seconds"
+  },
+  {
+   "id": "partial-thromboplastin-time-activated",
+   "section": "Hematology: coagulation",
+   "name": "Partial thromboplastin time (activated)",
+   "low": 25,
+   "high": 40,
+   "unit": "seconds",
+   "aliases": [
+    "aPTT"
+   ],
+   "si": "25–40 s",
+   "tab": "heme",
+   "display": "25–40 seconds"
+  },
+  {
+   "id": "csf-cell-count",
+   "section": "Cerebrospinal fluid",
+   "name": "CSF cell count",
+   "low": 0,
+   "high": 5,
+   "unit": "/mm3",
+   "si": "0–5 × 10⁶/L",
+   "tab": "csf",
+   "display": "0–5 /mm3"
+  },
+  {
+   "id": "csf-glucose",
+   "section": "Cerebrospinal fluid",
+   "name": "CSF glucose",
+   "low": 40,
+   "high": 70,
+   "unit": "mg/dL",
+   "si": "2.2–3.9 mmol/L",
+   "tab": "csf",
+   "display": "40–70 mg/dL"
+  },
+  {
+   "id": "csf-total-protein",
+   "section": "Cerebrospinal fluid",
+   "name": "CSF total protein",
+   "low": null,
+   "high": 40,
+   "unit": "mg/dL",
+   "cmp": "<",
+   "si": "<0.40 g/L",
+   "tab": "csf",
+   "display": ""
+  },
+  {
+   "id": "csf-pressure",
+   "section": "Cerebrospinal fluid",
+   "name": "CSF pressure",
+   "low": 70,
+   "high": 180,
+   "unit": "mm H2O",
+   "si": "70–180 mm H2O",
+   "tab": "csf",
+   "display": "70–180 mm H2O"
+  },
+  {
+   "id": "csf-chloride",
+   "section": "Cerebrospinal fluid",
+   "name": "CSF chloride",
+   "low": 118,
+   "high": 132,
+   "unit": "mEq/L",
+   "si": "118–132 mmol/L",
+   "tab": "csf",
+   "display": "118–132 mEq/L"
+  },
+  {
+   "id": "urine-calcium",
+   "section": "Urine",
+   "name": "Urine calcium",
+   "low": 100,
+   "high": 300,
+   "unit": "mg/24 h",
+   "si": "2.5–7.5 mmol/24 h",
+   "tab": "urine",
+   "display": "100–300 mg/24 h"
+  },
+  {
+   "id": "urine-osmolality",
+   "section": "Urine",
+   "name": "Urine osmolality",
+   "low": 50,
+   "high": 1200,
+   "unit": "mOsmol/kg H2O",
+   "si": "50–1200 mOsmol/kg H2O",
+   "tab": "urine",
+   "display": "50–1,200 mOsmol/kg H2O"
+  },
+  {
+   "id": "urine-total-protein",
+   "section": "Urine",
+   "name": "Urine total protein",
+   "low": null,
+   "high": 150,
+   "unit": "mg/24 h",
+   "cmp": "<",
+   "si": "<0.15 g/24 h",
+   "tab": "urine",
+   "display": ""
+  },
+  {
+   "id": "body-mass-index",
+   "section": "Other",
+   "name": "Body mass index",
+   "low": 19,
+   "high": 25,
+   "unit": "kg/m2",
+   "aliases": [
+    "BMI"
+   ],
+   "si": "19–25 kg/m²",
+   "tab": "serum",
+   "display": "19–25 kg/m2"
+  }
+ ],
+ "tabs": [
+  {
+   "id": "serum",
+   "name": "Serum"
+  },
+  {
+   "id": "abg",
+   "name": "Blood gas"
+  },
+  {
+   "id": "heme",
+   "name": "Hematology"
+  },
+  {
+   "id": "csf",
+   "name": "CSF"
+  },
+  {
+   "id": "urine",
+   "name": "Urine"
+  }
+ ]
+}

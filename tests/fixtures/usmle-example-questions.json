@@ -1,0 +1,175 @@
+[
+ {
+  "id": "S1-GEN-0001",
+  "step": "step1",
+  "system": "general",
+  "topic": "amino-acids-and-urea-cycle-disorders",
+  "subject": "biochemistry",
+  "difficulty": "medium",
+  "coverageConcept": "Urea cycle: OTC deficiency vs CPS I deficiency",
+  "questionText": "A 3-day-old boy, born at term after an uncomplicated pregnancy, becomes increasingly sleepy and feeds poorly once breastfeeding is established. He then starts vomiting, breathes rapidly and has a generalized seizure. Plasma ammonia is markedly increased, and there are no ketones in the urine. Laboratory studies show:\n[LABS]\nPlasma citrulline is low, and urinary orotic acid is markedly increased. Deficiency of which of the following enzymes best explains these findings?",
+  "table": null,
+  "labs": [
+   {
+    "test": "sodium",
+    "value": 138
+   },
+   {
+    "test": "chloride",
+    "value": 104
+   },
+   {
+    "test": "bicarbonate",
+    "value": 22
+   },
+   {
+    "test": "urea-nitrogen",
+    "value": 3
+   },
+   {
+    "test": "glucose-random",
+    "value": 82
+   },
+   {
+    "test": "ph",
+    "value": 7.52
+   },
+   {
+    "test": "pco2",
+    "value": 28
+   }
+  ],
+  "calc": null,
+  "options": [
+   "Arginase",
+   "Argininosuccinate synthetase",
+   "Carbamoyl phosphate synthetase I",
+   "Ornithine transcarbamylase",
+   "Propionyl-CoA carboxylase"
+  ],
+  "correctAnswer": "Ornithine transcarbamylase",
+  "explanation": {
+   "correct": "A neonate who becomes encephalopathic once protein feeding starts, with high ammonia, a respiratory alkalosis, a low BUN and no acidosis or ketosis, has a urea cycle defect. Low citrulline places the block before citrulline is made. Ornithine transcarbamylase joins carbamoyl phosphate and ornithine; when it is missing, carbamoyl phosphate builds up, leaks into the cytosol and is diverted into pyrimidine synthesis, so urinary orotic acid rises. OTC deficiency is X-linked and is the most common urea cycle disorder.",
+   "wrong": {
+    "Carbamoyl phosphate synthetase I": "Also gives hyperammonemia with low citrulline, but no carbamoyl phosphate is made, so orotic acid is normal. Orotic acid is the finding that separates the two.",
+    "Argininosuccinate synthetase": "Citrullinemia: the block is after citrulline, so plasma citrulline is very high, not low.",
+    "Arginase": "Usually presents later in childhood with progressive spastic diplegia and raised arginine; neonatal hyperammonemic crises are uncommon.",
+    "Propionyl-CoA carboxylase": "Propionic acidemia also raises ammonia, but with a high anion gap metabolic acidosis and ketosis, not a respiratory alkalosis."
+   },
+   "table": {
+    "columns": [
+     "Urea cycle defect",
+     "Plasma citrulline",
+     "Urinary orotic acid"
+    ],
+    "rows": [
+     [
+      "CPS I deficiency",
+      "Low",
+      "Normal"
+     ],
+     [
+      "OTC deficiency",
+      "Low",
+      "Markedly increased"
+     ],
+     [
+      "Argininosuccinate synthetase deficiency",
+      "Very high",
+      "Normal or mildly increased"
+     ]
+    ]
+   }
+  },
+  "educationalObjective": "OTC deficiency, the most common urea cycle disorder (X-linked), causes neonatal hyperammonemia with respiratory alkalosis and low citrulline. A high urinary orotic acid separates it from CPS I deficiency.",
+  "smartCard": {
+   "front": "Hyperammonemia with low citrulline: which urine test separates OTC deficiency from CPS I deficiency?",
+   "back": "Orotic acid. It is raised in OTC deficiency (carbamoyl phosphate spills into pyrimidine synthesis) and normal in CPS I deficiency."
+  },
+  "distractorNotes": [
+   "Carbamoyl phosphate synthetase I - true of hyperammonemia with low citrulline / tempting because it is the other proximal urea cycle block",
+   "Argininosuccinate synthetase - true of urea cycle hyperammonemia in neonates / tempting because citrullinemia presents the same way",
+   "Arginase - true of a urea cycle enzyme deficiency / tempting because it is the last step of the same cycle",
+   "Propionyl-CoA carboxylase - true of neonatal hyperammonemia from an organic acidemia / tempting because ammonia is also very high"
+  ]
+ },
+ {
+  "id": "S1-BIO-0001",
+  "step": "step1",
+  "system": "biostatistics",
+  "topic": "sensitivity-specificity-and-predictive-values",
+  "subject": "biostatistics-and-epidemiology",
+  "difficulty": "medium",
+  "coverageConcept": "Positive predictive value from a 2 x 2 table",
+  "questionText": "A new rapid blood test for latent tuberculosis is evaluated in 1000 adults attending a refugee health clinic. Every participant also has the reference standard test. The results are shown in the table. A participant has a positive rapid test. Based on these results, what is the probability that this participant has latent tuberculosis?",
+  "table": {
+   "caption": "Rapid test compared with the reference standard",
+   "columns": [
+    "",
+    "Latent TB present",
+    "Latent TB absent",
+    "Total"
+   ],
+   "rows": [
+    [
+     "Rapid test positive",
+     "90",
+     "60",
+     "150"
+    ],
+    [
+     "Rapid test negative",
+     "10",
+     "840",
+     "850"
+    ],
+    [
+     "Total",
+     "100",
+     "900",
+     "1000"
+    ]
+   ]
+  },
+  "labs": [],
+  "calc": {
+   "inputs": {
+    "a": 90,
+    "b": 60,
+    "c": 10,
+    "d": 840
+   },
+   "formula": "a/(a+b)",
+   "result": 0.6,
+   "format": "percent0"
+  },
+  "options": [
+   "10%",
+   "60%",
+   "90%",
+   "93%",
+   "99%"
+  ],
+  "correctAnswer": "60%",
+  "explanation": {
+   "correct": "The question asks for the chance that a person with a positive result truly has the condition, which is the positive predictive value. Read across the positive row: 90 true positives out of 150 positive results, so 90/150 = 60%. Sensitivity (90/100) is high, but because latent TB affects only 10% of this group, the 60 false positives pull the predictive value down.",
+   "wrong": {
+    "10%": "This is the prevalence, 100/1000. It is the chance of disease before the test result is known.",
+    "90%": "This is the sensitivity, 90/100: the share of people with latent TB who test positive, read down the disease column rather than across the positive row.",
+    "93%": "This is the specificity, 840/900: the share of people without latent TB who test negative.",
+    "99%": "This is the negative predictive value, 840/850: the chance that a person with a negative result is free of latent TB."
+   }
+  },
+  "educationalObjective": "Positive predictive value is true positives divided by all positive results. It falls as prevalence falls, even when sensitivity and specificity stay the same.",
+  "smartCard": {
+   "front": "In a 2 x 2 table, which cells give the positive predictive value?",
+   "back": "True positives divided by all positive test results: a/(a+b). It depends on prevalence."
+  },
+  "distractorNotes": [
+   "10% - true of the prevalence in this sample / tempting because it is the pre-test probability",
+   "90% - true of sensitivity / tempting because it is read from the same true-positive cell",
+   "93% - true of specificity / tempting because it is the other test characteristic",
+   "99% - true of the negative predictive value / tempting because it is the other predictive value"
+  ]
+ }
+]

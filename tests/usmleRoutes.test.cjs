@@ -1,0 +1,346 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const express = require('express');
+const jwt = require('jsonwebtoken');
+const { createUsmleRouter } = require('../routes/usmleRoutes');
+const srs = require('../usmle/srs');
+
+process.env.JWT_SECRET = 'isolated-usmle-test-secret';
+// ObjectIds become hex strings, as they read back from the database.
+const plain = (v) => (v && typeof v === 'object' && v._bsontype === 'ObjectId' ? v.toHexString()
+  : Array.isArray(v) ? v.map(plain) : v && typeof v === 'object' && !(v instanceof Date) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)])) : v);
+const clone = (v) => structuredClone(plain(v));
+let idSeq = 0;
+const newId = () => (++idSeq).toString(16).padStart(24, 'a');
+
+// ---- a small in-memory stand-in for a Mongoose model ----
+const get = (o, path) => path.split('.').reduce((v, k) => (v == null ? undefined : v[k]), o);
+function put(o, path, val) {
+  const keys = path.split('.');
+  let cur = o;
+  for (const k of keys.slice(0, -1)) { if (cur[k] == null) cur[k] = /^\d+$/.test(k) ? {} : {}; cur = cur[k]; }
+  cur[keys.at(-1)] = val;
+}
+const same = (a, b) => (a == null && b == null) || (a != null && b != null && String(a) === String(b));
+function matches(d, f) {
+  return Object.entries(f).every(([k, v]) => {
+    const x = get(d, k);
+    if (v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date) && Object.keys(v).some((o) => o.startsWith('$'))) {
+      if ('$in' in v && !v.$in.some((y) => same(x, y))) return false;
+      if ('$lte' in v && !(new Date(x) <= new Date(v.$lte))) return false;
+      if ('$gte' in v && !(new Date(x) >= new Date(v.$gte))) return false;
+      return true;
+    }
+    if (v === null) return x == null;
+    return same(x, v);
+  });
+}
+function chain(v) {
+  const p = Promise.resolve(v);
+  for (const m of ['select', 'limit', 'lean', 'skip']) p[m] = () => chain(v);
+  p.sort = (spec) => {
+    const [[k, dir]] = Object.entries(spec);
+    return chain(Array.isArray(v) ? [...v].sort((a, b) => (get(a, k) > get(b, k) ? dir : get(a, k) < get(b, k) ? -dir : 0)) : v);
+  };
+  return p;
+}
+function model(defaults = () => ({})) {
+  const docs = [];
+  const withObj = (d) => (d ? Object.assign(clone(d), { toObject() { const c = { ...this }; delete c.toObject; return c; } }) : null);
+  function apply(d, u, inserting) {
+    for (const [k, v] of Object.entries(u.$set || {})) put(d, k, clone(v));
+    if (inserting) for (const [k, v] of Object.entries(u.$setOnInsert || {})) put(d, k, clone(v));
+    for (const [k, v] of Object.entries(u.$inc || {})) put(d, k, (get(d, k) || 0) + v);
+    d.updatedAt = new Date(Date.now() + docs.length);
+  }
+  function upsertDoc(f) {
+    const d = { _id: newId(), ...defaults(), createdAt: new Date() };
+    for (const [k, v] of Object.entries(f)) if (!(v && typeof v === 'object' && !(typeof v === 'string'))) put(d, k, v); else if (typeof v === 'string' || /^[a-f0-9]{24}$/.test(String(v))) put(d, k, v);
+    docs.push(d);
+    return d;
+  }
+  return {
+    docs,
+    find: (f = {}) => chain(clone(docs.filter((d) => matches(d, f)))),
+    findOne: (f = {}) => chain(clone(docs.find((d) => matches(d, f)) || null)),
+    findById: (id) => chain(clone(docs.find((d) => same(d._id, id)) || null)),
+    async create(doc) { const d = { _id: newId(), ...defaults(), createdAt: new Date(Date.now() + docs.length), ...clone(doc) }; docs.push(d); return withObj(d); },
+    findOneAndUpdate(f, u, o = {}) {
+      let d = docs.find((x) => matches(x, f));
+      const before = d ? clone(d) : null;
+      if (!d && !o.upsert) return chain(null);
+      const inserting = !d;
+      if (!d) d = upsertDoc(f);
+      apply(d, u, inserting);
+      return chain(o.returnDocument === 'after' ? clone(d) : before);
+    },
+    async updateOne(f, u, o = {}) {
+      let d = docs.find((x) => matches(x, f));
+      if (!d && !o.upsert) return {};
+      const inserting = !d;
+      if (!d) d = upsertDoc(f);
+      apply(d, u, inserting);
+      return {};
+    },
+    async deleteMany(f) { let n = 0; for (let i = docs.length - 1; i >= 0; i--) if (matches(docs[i], f)) { docs.splice(i, 1); n++; } return { deletedCount: n }; },
+  };
+}
+
+// ---- questions: the shared example, cloned into several topics ----
+const examples = require('./fixtures/usmle-example-questions.json');
+function makeQuestions() {
+  const out = [];
+  const spots = [['general', 'amino-acids-and-urea-cycle-disorders'], ['general', 'enzymes-and-energy-metabolism'], ['cardiovascular', 'heart-failure'], ['cardiovascular', 'hypertension'], ['renal', 'acid-base-disorders']];
+  let n = 2;
+  for (const [system, topic] of spots) {
+    for (let k = 0; k < 2; k++) {
+      const q = clone(examples[0]);
+      q.id = `S1-${system === 'general' ? 'GEN' : system === 'renal' ? 'REN' : 'CVS'}-${String(n++).padStart(4, '0')}`;
+      q.system = system; q.topic = topic;
+      out.push(q);
+    }
+  }
+  out.push(clone(examples[1]));
+  return out;
+}
+
+async function fixture(t, opts = {}) {
+  const M = {
+    UsmleQuestion: model(() => ({ active: true, step: 'step1', stats: { answered: 0, correct: 0, choices: [0, 0, 0, 0, 0], timeMs: 0 } })),
+    UsmleTest: model(() => ({ status: 'active', current: 0, timeUsedMs: 0, kind: 'practice', step: 'step1', assessment: null, block: null, score: { correct: 0, total: 0 }, finishedAt: null })),
+    UsmleAnswer: model(() => ({ status: 'pending', firstStatus: 'pending', attempts: 0, marked: false, step: 'step1' })),
+    UsmleCard: model(() => ({ interval: 0, ease: 2.5, reps: 0, lapses: 0, reviews: 0, passes: 0, front: '', back: '', step: 'step1' })),
+  };
+  let clock = new Date('2026-12-14T09:00:00Z');
+  const app = express(); app.use(express.json({ limit: '8mb' }));
+  app.use('/api/usmle', createUsmleRouter({ ...M, now: () => clock, random: () => 0.42, assessment: opts.assessment || { blocks: 2, perBlock: 3, minutesPerBlock: 10 } }));
+  const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+  t.after(() => new Promise((r) => server.close(r)));
+  const base = `http://127.0.0.1:${server.address().port}/api/usmle`;
+  const token = (claims) => 'Bearer ' + jwt.sign(claims, process.env.JWT_SECRET);
+  const call = async (method, path, body, who = 'u1') => {
+    const auth = who === 'admin' ? token({ role: 'admin' }) : token({ userId: who === 'u1' ? 'b'.repeat(24) : 'c'.repeat(24), role: 'user' });
+    const r = await fetch(base + path, { method, headers: { 'Content-Type': 'application/json', Authorization: auth }, body: body ? JSON.stringify(body) : undefined });
+    return { status: r.status, body: await r.json() };
+  };
+  return { call, M, tick: (ms) => { clock = new Date(clock.getTime() + ms); } };
+}
+async function seeded(t, opts) {
+  const f = await fixture(t, opts);
+  const up = await f.call('POST', '/admin/questions/bulk', { questions: makeQuestions() }, 'admin');
+  assert.equal(up.status, 200);
+  assert.equal(up.body.inserted, 11);
+  return f;
+}
+
+test('admin upload checks every question, upserts by id and reports counts', async (t) => {
+  const f = await fixture(t);
+  const qs = makeQuestions();
+  const bad = clone(qs[0]); bad.id = 'S1-GEN-0099'; bad.options[0] = 'Paracetamol';
+  assert.equal((await f.call('POST', '/admin/questions/bulk', { questions: qs })).status, 403, 'students cannot upload');
+  const up = await f.call('POST', '/admin/questions/bulk', { questions: [...qs, bad] }, 'admin');
+  assert.equal(up.body.inserted, 11);
+  assert.equal(up.body.rejected.length, 1);
+  assert.equal(up.body.rejected[0].id, 'S1-GEN-0099');
+  assert.ok(up.body.rejected[0].errors.some((e) => /acetaminophen/.test(e)));
+  const again = await f.call('POST', '/admin/questions/bulk', { questions: [qs[0]] }, 'admin');
+  assert.deepEqual([again.body.inserted, again.body.updated], [0, 1], 'same id updates, never duplicates');
+  const stored = f.M.UsmleQuestion.docs.find((d) => d.qid === qs[0].id);
+  assert.ok(Array.isArray(stored.explanation.wrong) && stored.explanation.wrong.length === 4, 'wrong explanations stored as a list');
+  assert.equal(stored.explanation.table.columns.length, 3);
+  const stats = await f.call('GET', '/admin/questions/stats', null, 'admin');
+  assert.equal(stats.body.total, 11);
+  assert.equal(stats.body.bySystem.cardiovascular, 4);
+  const del = await f.call('DELETE', '/admin/questions/bulk', { ids: ['S1-BIO-0001'] }, 'admin');
+  assert.equal(del.body.deleted, 1);
+  assert.equal((await f.call('POST', '/admin/questions/bulk', { questions: new Array(101).fill(qs[0]) }, 'admin')).status, 400);
+});
+
+test('taxonomy counts, tutor mode answer and reveal, marking, strike-outs and block summary', async (t) => {
+  const f = await seeded(t);
+  const tax = await f.call('GET', '/taxonomy');
+  assert.equal(tax.status, 200);
+  assert.equal(tax.body.pools.unused, 11);
+  const cvs = tax.body.systems.find((s) => s.id === 'cardiovascular');
+  assert.equal(cvs.counts.total, 4);
+  assert.equal(cvs.topics.find((x) => x.id === 'heart-failure').counts.unused, 2);
+  assert.deepEqual(tax.body.groups.map((g) => g.id), ['organ', 'general']);
+  assert.equal(tax.body.systems.find((s) => s.id === 'biostatistics').group, 'general');
+
+  assert.equal((await f.call('POST', '/tests', { mode: 'tutor', by: 'system' })).status, 400, 'needs a selection');
+  const made = await f.call('POST', '/tests', { mode: 'tutor', by: 'system', systems: ['general'], topics: ['heart-failure'], count: 10 });
+  assert.equal(made.status, 201);
+  assert.equal(made.body.total, 6);
+  assert.equal(made.body.label, 'Mixed, 2 systems');
+  assert.equal(made.body.timeLimitMs, null, 'tutor mode has no clock');
+  const first = made.body.items[0];
+  assert.equal(first.reveal, null);
+  for (const hidden of ['correctAnswer', 'explanation', 'qc', 'distractorNotes', 'calc', 'difficulty']) assert.equal(hidden in first, false, hidden + ' stays hidden');
+  assert.match(first.questionText, /\[LABS\]/);
+  assert.equal(first.labs.length, 7);
+
+  const id = made.body.id;
+  const struck = await f.call('PUT', `/tests/${id}/items/0`, { strikes: [0, 4, 9], marked: true, highlights: [{ start: 10, end: 20 }, { start: 5, end: 2 }] });
+  assert.deepEqual(struck.body.item.strikes, [0, 4]);
+  assert.equal(struck.body.item.highlights.length, 1);
+  assert.equal(struck.body.item.marked, true);
+  const wrong = await f.call('PUT', `/tests/${id}/items/0`, { answer: 2, timeMs: 84000 });
+  assert.equal(wrong.status, 200);
+  const r = wrong.body.item.reveal;
+  assert.equal(r.correctIndex, 3);
+  assert.equal(r.correct, false);
+  assert.match(r.explanation.wrong[2], /orotic acid is normal/);
+  assert.equal(r.explanation.correct.length > 100, true);
+  assert.deepEqual(r.peer, { answered: 1, needed: 30 }, 'peer percentages wait for 30 answers');
+  assert.equal(r.cardSaved, false, 'wrong answers are not added to flashcards until the student asks');
+  assert.equal((await f.call('PUT', `/tests/${id}/items/0`, { answer: 3 })).status, 409, 'tutor answers are final');
+  assert.equal((await f.call('PUT', `/tests/${id}/items/1`, { answer: 7 })).status, 400);
+  await f.call('PUT', `/tests/${id}/items/1`, { answer: 3, timeMs: 60000 });
+
+  const pools = (await f.call('GET', '/taxonomy')).body.pools;
+  assert.deepEqual([pools.unused, pools.incorrect, pools.marked], [5, 1, 1], 'block questions leave the unused pool when the block is made');
+
+  const done = await f.call('POST', `/tests/${id}/finish`);
+  assert.equal(done.body.status, 'finished');
+  assert.equal(done.body.summary.correct, 1);
+  assert.equal(done.body.summary.omitted, 4);
+  assert.equal(done.body.summary.wrongWithoutCard, 1);
+  assert.ok(done.body.items.every((x) => x.reveal), 'everything opens when the block ends');
+  const after = (await f.call('GET', '/taxonomy')).body.pools;
+  assert.equal(after.omitted, 4);
+
+  const add = await f.call('POST', '/cards', { testId: id });
+  assert.deepEqual([add.status, add.body.added], [201, 1]);
+  assert.equal((await f.call('POST', '/cards', { testId: id })).body.added, 0, 'adding twice makes no duplicate');
+  const perf = await f.call('GET', '/performance');
+  assert.deepEqual([perf.body.correct, perf.body.incorrect, perf.body.omitted, perf.body.correctPct], [1, 1, 4, 17]);
+  assert.equal(perf.body.avgTimeSec, 72);
+  assert.equal(perf.body.trend.length, 1);
+  assert.equal(perf.body.bySystem[0].answered >= 1, true);
+  const list = await f.call('GET', '/tests');
+  assert.equal(list.body.counts.all, 1);
+  assert.equal(list.body.tests[0].pct, 17);
+});
+
+test('timed mode hides answers until the end, lets answers change and counts omitted', async (t) => {
+  const f = await seeded(t);
+  const made = await f.call('POST', '/tests', { mode: 'timed', by: 'topic', topics: ['heart-failure', 'hypertension'], count: 3 });
+  assert.equal(made.body.total, 3);
+  assert.equal(made.body.timeLimitMs, 3 * 90000);
+  assert.equal(made.body.label, '2 topics');
+  const id = made.body.id;
+  const a1 = await f.call('PUT', `/tests/${id}/items/0`, { answer: 1, timeMs: 30000 });
+  assert.equal(a1.body.item.reveal, null, 'no explanation in timed mode');
+  assert.equal('correct' in a1.body.item, false);
+  assert.equal(a1.body.remainingMs, 240000);
+  await f.call('PUT', `/tests/${id}/items/0`, { answer: 3 });
+  await f.call('PUT', `/tests/${id}/items/1`, { answer: 0 });
+  const listed = await f.call('GET', '/tests');
+  assert.equal(listed.body.counts.paused, 1);
+  assert.equal((await f.call('GET', '/overview')).body.resume.id, id);
+  const done = await f.call('POST', `/tests/${id}/finish`);
+  assert.equal(done.body.summary.correct, 1);
+  assert.equal(done.body.items[0].reveal.correct, true, 'the changed answer counts');
+  assert.equal(done.body.items[2].reveal.omitted, true);
+  assert.equal((await f.call('PUT', `/tests/${id}/items/2`, { answer: 1 })).status, 409, 'no answering after the end');
+  const q = f.M.UsmleQuestion.docs.find((d) => d.qid === done.body.items[0].qid);
+  assert.equal(q.stats.answered, 1);
+  const again = await f.call('POST', '/tests', { mode: 'tutor', by: 'topic', topics: ['heart-failure', 'hypertension'], pool: 'omitted' });
+  assert.equal(again.body.total, 1);
+  assert.equal(again.body.label, 'Omitted · 2 topics');
+  assert.equal((await f.call('POST', '/tests', { mode: 'tutor', by: 'topic', topics: ['hypertension'], pool: 'marked' })).body.reason, 'empty');
+  assert.equal((await f.call('GET', `/tests/${id}`, null, 'other')).status, 404, "another student can't open it");
+});
+
+test('peer percentages and pace appear once 30 students have answered', async (t) => {
+  const f = await seeded(t);
+  const q = f.M.UsmleQuestion.docs.find((d) => d.qid === 'S1-GEN-0002');
+  q.stats = { answered: 199, correct: 120, choices: [6, 18, 48, 121, 6], timeMs: 199 * 91000 };
+  const made = await f.call('POST', '/tests', { mode: 'tutor', by: 'topic', topics: ['amino-acids-and-urea-cycle-disorders'], count: 2 });
+  const i = made.body.items.findIndex((x) => x.qid === 'S1-GEN-0002');
+  const r = (await f.call('PUT', `/tests/${made.body.id}/items/${i}`, { answer: 3, timeMs: 84000 })).body.item.reveal;
+  assert.equal(r.peer.answered, 200);
+  assert.deepEqual(r.peer.pct, [3, 9, 24, 61, 3]);
+  assert.equal(Math.round(r.peer.avgTimeMs / 1000), 91);
+});
+
+test('flashcards: add after answering, review with spaced intervals, own cards and decks', async (t) => {
+  const f = await seeded(t);
+  assert.equal((await f.call('POST', '/cards', { questionIds: ['S1-GEN-0002'] })).status, 409, 'no card before the question is answered');
+  const made = await f.call('POST', '/tests', { mode: 'tutor', by: 'topic', topics: ['amino-acids-and-urea-cycle-disorders'], count: 2 });
+  const it = made.body.items[0];
+  await f.call('PUT', `/tests/${made.body.id}/items/0`, { answer: 0 });
+  const add = await f.call('POST', '/cards', { questionIds: [it.qid], source: 'wrong' });
+  assert.equal(add.body.added, 1);
+  const own = await f.call('POST', '/cards', { front: 'Antidote for heparin?', back: 'Protamine sulfate' });
+  assert.equal(own.status, 201);
+  assert.equal((await f.call('POST', '/cards', { front: 'x', back: '' })).status, 400);
+  const sum = await f.call('GET', '/cards/summary');
+  assert.equal(sum.body.due, 2);
+  assert.deepEqual(sum.body.decks.map((d) => d.key), ['wrong', 'sys:general', 'own']);
+  const due = await f.call('GET', '/cards/due?deck=wrong');
+  assert.equal(due.body.cards.length, 1);
+  const card = due.body.cards[0];
+  assert.match(card.front, /orotic acid|urine test/i);
+  assert.deepEqual(card.intervals, { again: 0, hard: 1, good: 2, easy: 4 });
+  const rev = await f.call('POST', `/cards/${card.id}/review`, { grade: 'good' });
+  assert.equal(rev.body.interval, 2);
+  assert.equal((await f.call('GET', '/cards/summary')).body.due, 1, 'reviewed card leaves today');
+  assert.equal((await f.call('POST', `/cards/${card.id}/review`, { grade: 'meh' })).status, 400);
+  f.tick(3 * 86400000);
+  const back = (await f.call('GET', '/cards/due?deck=wrong')).body.cards[0];
+  assert.deepEqual(back.intervals, { again: 0, hard: 3, good: 5, easy: 7 });
+  const edited = await f.call('PUT', `/cards/${card.id}`, { front: 'My front', back: 'My back' });
+  assert.equal(edited.body.card.front, 'My front');
+  assert.equal(edited.body.card.edited, true);
+  assert.equal((await f.call('GET', '/cards/summary')).body.decks[0].retention, 100);
+  await f.call('DELETE', `/cards/by-question/${it.qid}`);
+  assert.equal((await f.call('GET', '/cards/summary')).body.total, 1);
+});
+
+test('self-assessment: unused questions only, explanations after the last block, then a report', async (t) => {
+  const f = await seeded(t, { assessment: { blocks: 2, perBlock: 3, minutesPerBlock: 10 } });
+  const ov = await f.call('GET', '/overview');
+  assert.equal(ov.body.assessment.available, true);
+  assert.equal(ov.body.steps[1].ready, false, 'Step 2 CK is coming soon');
+  const a = await f.call('POST', '/assessments');
+  assert.equal(a.status, 201);
+  assert.equal(a.body.blocks.length, 2);
+  assert.equal(a.body.next.block, 1);
+  assert.equal((await f.call('POST', '/assessments')).body.id, a.body.id, 'an open assessment is resumed, not doubled');
+  const b1 = a.body.blocks[0].id, b2 = a.body.blocks[1].id;
+  const blk = await f.call('GET', `/tests/${b1}`);
+  assert.equal(blk.body.mode, 'timed');
+  assert.equal(blk.body.timeLimitMs, 600000);
+  await f.call('PUT', `/tests/${b1}/items/0`, { answer: 3, timeMs: 80000 });
+  const f1 = await f.call('POST', `/tests/${b1}/finish`);
+  assert.equal(f1.body.revealed, false, 'no explanations between blocks');
+  assert.ok(f1.body.items.every((x) => x.reveal === null));
+  const mid = await f.call('GET', `/assessments/${a.body.id}`);
+  assert.equal(mid.body.blocks[0].correct, null, 'block scores wait for the end');
+  assert.equal(mid.body.next.block, 2);
+  await f.call('PUT', `/tests/${b2}/items/1`, { answer: 3, timeMs: 70000 });
+  await f.call('POST', `/tests/${b2}/finish`);
+  const rep = await f.call('GET', `/assessments/${a.body.id}`);
+  assert.equal(rep.body.finished, true);
+  assert.equal(rep.body.report.total, 6);
+  assert.ok(rep.body.report.bySystem.length >= 1);
+  assert.equal((await f.call('GET', `/tests/${b1}`)).body.revealed, true);
+  const again = await f.call('POST', '/assessments');
+  assert.equal(again.status, 400);
+  assert.equal(again.body.reason, 'not_enough');
+  assert.equal((await f.call('GET', '/tests')).body.counts.all, 0, 'assessment blocks stay out of practice history');
+});
+
+test('lab table and spaced review rules', async (t) => {
+  const f = await fixture(t);
+  const labs = await f.call('GET', '/labs');
+  assert.equal(labs.body.tests.find((x) => x.id === 'sodium').si, '136–146 mmol/L');
+  assert.deepEqual(labs.body.tabs.map((x) => x.id), ['serum', 'abg', 'heme', 'csf', 'urine']);
+  const n = new Date('2026-12-14T00:00:00Z');
+  const again = srs.review({ interval: 10, ease: 2.5 }, 'again', n);
+  assert.equal(again.interval, 0);
+  assert.equal(again.ease, 2.3);
+  assert.equal(again.due.getTime() - n.getTime(), 600000);
+  assert.equal(srs.review({ interval: 10, ease: 2.5 }, 'easy', n).interval, 33);
+});

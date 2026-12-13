@@ -1,0 +1,655 @@
+{
+ "version": 1,
+ "step": "step1",
+ "groups": [
+  {
+   "id": "organ",
+   "name": "Organ systems"
+  },
+  {
+   "id": "general",
+   "name": "General and cross-system"
+  }
+ ],
+ "systems": [
+  {
+   "id": "cardiovascular",
+   "name": "Cardiovascular",
+   "group": "organ",
+   "topics": [
+    {
+     "id": "heart-failure",
+     "name": "Heart failure"
+    },
+    {
+     "id": "ischemic-heart-disease",
+     "name": "Ischemic heart disease"
+    },
+    {
+     "id": "arrhythmias-and-the-ecg",
+     "name": "Arrhythmias and the ECG"
+    },
+    {
+     "id": "valvular-heart-disease",
+     "name": "Valvular heart disease"
+    },
+    {
+     "id": "congenital-heart-disease",
+     "name": "Congenital heart disease"
+    },
+    {
+     "id": "hypertension",
+     "name": "Hypertension"
+    },
+    {
+     "id": "cardiomyopathies",
+     "name": "Cardiomyopathies"
+    },
+    {
+     "id": "aorta-and-peripheral-vessels",
+     "name": "Aorta and peripheral vessels"
+    },
+    {
+     "id": "pericardial-disease",
+     "name": "Pericardial disease"
+    },
+    {
+     "id": "cardiac-physiology-and-hemodynamics",
+     "name": "Cardiac physiology and hemodynamics"
+    }
+   ]
+  },
+  {
+   "id": "respiratory",
+   "name": "Respiratory",
+   "group": "organ",
+   "topics": [
+    {
+     "id": "obstructive-lung-disease",
+     "name": "Obstructive lung disease"
+    },
+    {
+     "id": "restrictive-and-interstitial-lung-disease",
+     "name": "Restrictive and interstitial lung disease"
+    },
+    {
+     "id": "pulmonary-embolism-and-pulmonary-hypertension",
+     "name": "Pulmonary embolism and pulmonary hypertension"
+    },
+    {
+     "id": "lung-cancer",
+     "name": "Lung cancer"
+    },
+    {
+     "id": "respiratory-infections",
+     "name": "Respiratory infections"
+    },
+    {
+     "id": "respiratory-physiology-and-gas-exchange",
+     "name": "Respiratory physiology and gas exchange"
+    },
+    {
+     "id": "control-of-breathing-and-sleep-apnea",
+     "name": "Control of breathing and sleep apnea"
+    },
+    {
+     "id": "pleural-disease",
+     "name": "Pleural disease"
+    }
+   ]
+  },
+  {
+   "id": "renal",
+   "name": "Renal and urinary",
+   "group": "organ",
+   "topics": [
+    {
+     "id": "acid-base-disorders",
+     "name": "Acid-base disorders"
+    },
+    {
+     "id": "fluids-and-electrolytes",
+     "name": "Fluids and electrolytes"
+    },
+    {
+     "id": "glomerular-disease",
+     "name": "Glomerular disease"
+    },
+    {
+     "id": "acute-kidney-injury",
+     "name": "Acute kidney injury"
+    },
+    {
+     "id": "chronic-kidney-disease",
+     "name": "Chronic kidney disease"
+    },
+    {
+     "id": "renal-physiology",
+     "name": "Renal physiology"
+    },
+    {
+     "id": "urinary-tract-infection-and-stones",
+     "name": "Urinary tract infection and stones"
+    },
+    {
+     "id": "renal-and-urinary-tumors",
+     "name": "Renal and urinary tumors"
+    },
+    {
+     "id": "diuretics",
+     "name": "Diuretics"
+    }
+   ]
+  },
+  {
+   "id": "nervous",
+   "name": "Nervous system and special senses",
+   "group": "organ",
+   "topics": [
+    {
+     "id": "stroke-and-cerebrovascular-disease",
+     "name": "Stroke and cerebrovascular disease"
+    },
+    {
+     "id": "seizures-and-epilepsy",
+     "name": "Seizures and epilepsy"
+    },
+    {
+     "id": "neurodegenerative-disease",
+     "name": "Neurodegenerative disease"
+    },
+    {
+     "id": "demyelinating-disease",
+     "name": "Demyelinating disease"
+    },
+    {
+     "id": "headache",
+     "name": "Headache"
+    },
+    {
+     "id": "cns-infections",
+     "name": "CNS infections"
+    },
+    {
+     "id": "brain-tumors",
+     "name": "Brain tumors"
+    },
+    {
+     "id": "neuroanatomy-and-lesion-localization",
+     "name": "Neuroanatomy and lesion localization"
+    },
+    {
+     "id": "peripheral-nerve-and-neuromuscular-junction",
+     "name": "Peripheral nerve and neuromuscular junction"
+    },
+    {
+     "id": "eye-and-ear",
+     "name": "Eye and ear"
+    }
+   ]
+  },
+  {
+   "id": "endocrine",
+   "name": "Endocrine",
+   "group": "organ",
+   "topics": [
+    {
+     "id": "diabetes-mellitus",
+     "name": "Diabetes mellitus"
+    },
+    {
+     "id": "thyroid-disease",
+     "name": "Thyroid disease"
+    },
+    {
+     "id": "adrenal-disease",
+     "name": "Adrenal disease"
+    },
+    {
+     "id": "pituitary-and-hypothalamus",
+     "name": "Pituitary and hypothalamus"
+    },
+    {
+     "id": "calcium-and-parathyroid",
+     "name": "Calcium and parathyroid"
+    },
+    {
+     "id": "endocrine-tumors-and-men-syndromes",
+     "name": "Endocrine tumors and MEN syndromes"
+    }
+   ]
+  },
+  {
+   "id": "blood",
+   "name": "Blood and lymphoreticular",
+   "group": "organ",
+   "topics": [
+    {
+     "id": "microcytic-anemia",
+     "name": "Microcytic anemia"
+    },
+    {
+     "id": "megaloblastic-and-macrocytic-anemia",
+     "name": "Megaloblastic and macrocytic anemia"
+    },
+    {
+     "id": "hemolytic-anemia",
+     "name": "Hemolytic anemia"
+    },
+    {
+     "id": "bleeding-disorders-and-hemostasis",
+     "name": "Bleeding disorders and hemostasis"
+    },
+    {
+     "id": "thrombosis-and-anticoagulants",
+     "name": "Thrombosis and anticoagulants"
+    },
+    {
+     "id": "leukemias",
+     "name": "Leukemias"
+    },
+    {
+     "id": "lymphomas-and-plasma-cell-disorders",
+     "name": "Lymphomas and plasma cell disorders"
+    },
+    {
+     "id": "myeloproliferative-disorders",
+     "name": "Myeloproliferative disorders"
+    },
+    {
+     "id": "transfusion-medicine",
+     "name": "Transfusion medicine"
+    }
+   ]
+  },
+  {
+   "id": "immune",
+   "name": "Immune system",
+   "group": "organ",
+   "topics": [
+    {
+     "id": "immunodeficiency",
+     "name": "Immunodeficiency"
+    },
+    {
+     "id": "hypersensitivity-reactions",
+     "name": "Hypersensitivity reactions"
+    },
+    {
+     "id": "autoimmune-disease",
+     "name": "Autoimmune disease"
+    },
+    {
+     "id": "transplant-immunology",
+     "name": "Transplant immunology"
+    },
+    {
+     "id": "vaccines-and-the-immune-response",
+     "name": "Vaccines and the immune response"
+    },
+    {
+     "id": "immunosuppressants-and-biologics",
+     "name": "Immunosuppressants and biologics"
+    }
+   ]
+  },
+  {
+   "id": "gastrointestinal",
+   "name": "Gastrointestinal",
+   "group": "organ",
+   "topics": [
+    {
+     "id": "esophagus-and-stomach",
+     "name": "Esophagus and stomach"
+    },
+    {
+     "id": "small-and-large-bowel",
+     "name": "Small and large bowel"
+    },
+    {
+     "id": "inflammatory-bowel-disease",
+     "name": "Inflammatory bowel disease"
+    },
+    {
+     "id": "liver-disease",
+     "name": "Liver disease"
+    },
+    {
+     "id": "biliary-tract",
+     "name": "Biliary tract"
+    },
+    {
+     "id": "pancreas",
+     "name": "Pancreas"
+    },
+    {
+     "id": "gastrointestinal-cancers",
+     "name": "Gastrointestinal cancers"
+    },
+    {
+     "id": "gi-physiology-and-hormones",
+     "name": "GI physiology and hormones"
+    },
+    {
+     "id": "gi-infections",
+     "name": "GI infections"
+    }
+   ]
+  },
+  {
+   "id": "reproductive",
+   "name": "Reproductive and breast",
+   "group": "organ",
+   "topics": [
+    {
+     "id": "pregnancy-and-its-complications",
+     "name": "Pregnancy and its complications"
+    },
+    {
+     "id": "menstrual-cycle-and-amenorrhea",
+     "name": "Menstrual cycle and amenorrhea"
+    },
+    {
+     "id": "breast-disease",
+     "name": "Breast disease"
+    },
+    {
+     "id": "ovarian-and-uterine-disease",
+     "name": "Ovarian and uterine disease"
+    },
+    {
+     "id": "male-reproductive-disease",
+     "name": "Male reproductive disease"
+    },
+    {
+     "id": "sexually-transmitted-infections",
+     "name": "Sexually transmitted infections"
+    },
+    {
+     "id": "sexual-development-and-its-disorders",
+     "name": "Sexual development and its disorders"
+    },
+    {
+     "id": "contraception-and-reproductive-drugs",
+     "name": "Contraception and reproductive drugs"
+    }
+   ]
+  },
+  {
+   "id": "musculoskeletal",
+   "name": "Musculoskeletal, skin and connective tissue",
+   "group": "organ",
+   "topics": [
+    {
+     "id": "bone-disease",
+     "name": "Bone disease"
+    },
+    {
+     "id": "arthritis-and-crystal-disease",
+     "name": "Arthritis and crystal disease"
+    },
+    {
+     "id": "connective-tissue-disease-and-vasculitis",
+     "name": "Connective tissue disease and vasculitis"
+    },
+    {
+     "id": "muscle-disease",
+     "name": "Muscle disease"
+    },
+    {
+     "id": "skin-disorders",
+     "name": "Skin disorders"
+    },
+    {
+     "id": "skin-cancers",
+     "name": "Skin cancers"
+    },
+    {
+     "id": "limb-anatomy-and-nerve-injuries",
+     "name": "Limb anatomy and nerve injuries"
+    }
+   ]
+  },
+  {
+   "id": "behavioral",
+   "name": "Behavioral health",
+   "group": "organ",
+   "topics": [
+    {
+     "id": "mood-disorders",
+     "name": "Mood disorders"
+    },
+    {
+     "id": "psychotic-disorders",
+     "name": "Psychotic disorders"
+    },
+    {
+     "id": "anxiety-and-related-disorders",
+     "name": "Anxiety and related disorders"
+    },
+    {
+     "id": "substance-use",
+     "name": "Substance use"
+    },
+    {
+     "id": "personality-disorders",
+     "name": "Personality disorders"
+    },
+    {
+     "id": "child-development-and-childhood-disorders",
+     "name": "Child development and childhood disorders"
+    },
+    {
+     "id": "eating-and-sleep-disorders",
+     "name": "Eating and sleep disorders"
+    },
+    {
+     "id": "psychopharmacology",
+     "name": "Psychopharmacology"
+    }
+   ]
+  },
+  {
+   "id": "biostatistics",
+   "name": "Biostatistics and epidemiology",
+   "group": "general",
+   "topics": [
+    {
+     "id": "study-designs",
+     "name": "Study designs"
+    },
+    {
+     "id": "sensitivity-specificity-and-predictive-values",
+     "name": "Sensitivity, specificity and predictive values"
+    },
+    {
+     "id": "measures-of-risk-rr-or-nnt",
+     "name": "Measures of risk: RR, OR, NNT"
+    },
+    {
+     "id": "bias-and-confounding",
+     "name": "Bias and confounding"
+    },
+    {
+     "id": "hypothesis-testing-and-errors",
+     "name": "Hypothesis testing and errors"
+    },
+    {
+     "id": "incidence-prevalence-and-screening",
+     "name": "Incidence, prevalence and screening"
+    },
+    {
+     "id": "distributions-and-descriptive-statistics",
+     "name": "Distributions and descriptive statistics"
+    }
+   ]
+  },
+  {
+   "id": "ethics",
+   "name": "Ethics and communication",
+   "group": "general",
+   "topics": [
+    {
+     "id": "consent-and-capacity",
+     "name": "Consent and capacity"
+    },
+    {
+     "id": "confidentiality",
+     "name": "Confidentiality"
+    },
+    {
+     "id": "breaking-bad-news-and-communication",
+     "name": "Breaking bad news and communication"
+    },
+    {
+     "id": "end-of-life-care",
+     "name": "End-of-life care"
+    },
+    {
+     "id": "minors-and-reproductive-decisions",
+     "name": "Minors and reproductive decisions"
+    },
+    {
+     "id": "professionalism-and-conflicts-of-interest",
+     "name": "Professionalism and conflicts of interest"
+    },
+    {
+     "id": "patient-safety-and-disclosing-errors",
+     "name": "Patient safety and disclosing errors"
+    }
+   ]
+  },
+  {
+   "id": "general",
+   "name": "General principles",
+   "group": "general",
+   "topics": [
+    {
+     "id": "molecular-biology-and-dna-repair",
+     "name": "Molecular biology and DNA repair"
+    },
+    {
+     "id": "genetics-and-inheritance",
+     "name": "Genetics and inheritance"
+    },
+    {
+     "id": "cell-biology-and-histology",
+     "name": "Cell biology and histology"
+    },
+    {
+     "id": "enzymes-and-energy-metabolism",
+     "name": "Enzymes and energy metabolism"
+    },
+    {
+     "id": "carbohydrate-metabolism-and-glycogen-storage-diseases",
+     "name": "Carbohydrate metabolism and glycogen storage diseases"
+    },
+    {
+     "id": "lipid-metabolism-and-lipoproteins",
+     "name": "Lipid metabolism and lipoproteins"
+    },
+    {
+     "id": "amino-acids-and-urea-cycle-disorders",
+     "name": "Amino acids and urea cycle disorders"
+    },
+    {
+     "id": "lysosomal-and-peroxisomal-disorders",
+     "name": "Lysosomal and peroxisomal disorders"
+    },
+    {
+     "id": "pharmacokinetics-and-pharmacodynamics",
+     "name": "Pharmacokinetics and pharmacodynamics"
+    },
+    {
+     "id": "autonomic-drugs",
+     "name": "Autonomic drugs"
+    },
+    {
+     "id": "microbiology-principles-and-antimicrobials",
+     "name": "Microbiology principles and antimicrobials"
+    },
+    {
+     "id": "cell-injury-inflammation-and-neoplasia",
+     "name": "Cell injury, inflammation and neoplasia"
+    }
+   ]
+  },
+  {
+   "id": "multisystem",
+   "name": "Multisystem processes",
+   "group": "general",
+   "topics": [
+    {
+     "id": "vitamins-and-minerals",
+     "name": "Vitamins and minerals"
+    },
+    {
+     "id": "malnutrition-and-obesity",
+     "name": "Malnutrition and obesity"
+    },
+    {
+     "id": "toxicology-and-poisoning",
+     "name": "Toxicology and poisoning"
+    },
+    {
+     "id": "sepsis-and-shock",
+     "name": "Sepsis and shock"
+    },
+    {
+     "id": "temperature-regulation",
+     "name": "Temperature regulation"
+    },
+    {
+     "id": "multisystem-genetic-syndromes",
+     "name": "Multisystem genetic syndromes"
+    }
+   ]
+  }
+ ],
+ "subjects": [
+  {
+   "id": "anatomy",
+   "name": "Anatomy"
+  },
+  {
+   "id": "behavioral-science",
+   "name": "Behavioral science"
+  },
+  {
+   "id": "biochemistry",
+   "name": "Biochemistry"
+  },
+  {
+   "id": "biostatistics-and-epidemiology",
+   "name": "Biostatistics and epidemiology"
+  },
+  {
+   "id": "genetics",
+   "name": "Genetics"
+  },
+  {
+   "id": "histology-and-cell-biology",
+   "name": "Histology and cell biology"
+  },
+  {
+   "id": "immunology",
+   "name": "Immunology"
+  },
+  {
+   "id": "microbiology",
+   "name": "Microbiology"
+  },
+  {
+   "id": "pathology",
+   "name": "Pathology"
+  },
+  {
+   "id": "pharmacology",
+   "name": "Pharmacology"
+  },
+  {
+   "id": "physiology",
+   "name": "Physiology"
+  }
+ ]
+}
