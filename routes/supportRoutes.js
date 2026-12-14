@@ -29,10 +29,33 @@ const dayKey = (d) => d.toISOString().slice(0, 10);
 const firstName = (u) => String(u?.fullName || u?.name || "").trim().split(/\s+/)[0] || "";
 const cleanText = (t) => String(t || "").replace(/\r\n/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 
-// The assistant. Returns { reply, handoff, reason }.
+const VALID_POSES = new Set(["wave", "think", "explain", "celebrate", "envelope"]);
+const SAFE_ACTION_PATH = /^\/(user-dashboard|user|settings|ad-free|mistakes|clerking|anatomy|usmle|subject|quick-review|request-subject|results|leaderboard)(\/[A-Za-z0-9._-]+)*$/;
+const cleanPage = (p) => {
+  const s = String(p || "").trim().slice(0, 120);
+  return s.startsWith("/") ? s : "";
+};
+const sanitizePose = (p) => (VALID_POSES.has(p) ? p : undefined);
+const sanitizeActions = (list) => {
+  if (!Array.isArray(list)) return undefined;
+  const out = [];
+  for (const a of list) {
+    if (!a || typeof a !== "object") continue;
+    const label = cleanText(a.label).slice(0, 80);
+    const sub = cleanText(a.sub).slice(0, 120);
+    const to = String(a.to || "").trim().slice(0, 160);
+    if (!label || !SAFE_ACTION_PATH.test(to)) continue;
+    if (out.some((x) => x.to === to)) continue;
+    out.push({ label, sub, to });
+    if (out.length >= 2) break;
+  }
+  return out.length ? out : undefined;
+};
+
+// The assistant. Returns { reply, handoff, reason, pose, actions }.
 function createOpenAiSupport({ apiKey, model = "gpt-4.1-mini", fetchImpl = globalThis.fetch }) {
-  return async function answer({ history, name }) {
-    const messages = [{ role: "system", content: systemPrompt(name) }];
+  return async function answer({ history, name, context = null }) {
+    const messages = [{ role: "system", content: systemPrompt(name, { context }) }];
     for (const m of history) {
       if (m.from === "student") messages.push({ role: "user", content: m.text });
       else if (m.from === "ai") messages.push({ role: "assistant", content: JSON.stringify({ reply: m.text, handoff: false, reason: "" }) });
@@ -43,7 +66,7 @@ function createOpenAiSupport({ apiKey, model = "gpt-4.1-mini", fetchImpl = globa
       res = await fetchImpl("https://api.openai.com/v1/chat/completions", {
         method: "POST",
         headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ model, messages, temperature: 0.3, max_tokens: 450, response_format: { type: "json_object" } }),
+        body: JSON.stringify({ model, messages, temperature: 0.3, max_tokens: 520, response_format: { type: "json_object" } }),
         signal: AbortSignal.timeout(25000),
       });
     } catch {
@@ -55,19 +78,33 @@ function createOpenAiSupport({ apiKey, model = "gpt-4.1-mini", fetchImpl = globa
     try { out = JSON.parse(json.choices?.[0]?.message?.content || "{}"); } catch { /* handled below */ }
     const reply = cleanText(out.reply).slice(0, 1500);
     if (!reply) throw httpError(502, "assistant gave no reply");
-    return { reply, handoff: out.handoff === true, reason: cleanText(out.reason).slice(0, 200) };
+    const pose = sanitizePose(out.pose);
+    const actions = sanitizeActions(out.actions);
+    return {
+      reply,
+      handoff: out.handoff === true,
+      reason: cleanText(out.reason).slice(0, 200),
+      ...(pose ? { pose } : {}),
+      ...(actions ? { actions } : {}),
+    };
   };
 }
 
 function createSupportRouter({
-  SupportChat, SupportUsage, User = null, authenticate, authenticateAdmin,
+  SupportChat, SupportUsage, User = null, Course = null, SubjectRequest = null,
+  UsmleTest = null, TestResult = null, getTutorAllowance = null,
+  authenticate, authenticateAdmin,
   ai = null, notify = async () => {}, now = () => new Date(), limits = {},
   adminUrl = "https://www.bamboapp.me/admin-support",
 }) {
   const L = { ...LIMITS, ...limits };
   const router = express.Router();
 
-  const pub = (m) => ({ id: String(m._id), from: m.from, text: m.text, at: m.at });
+  const pub = (m) => ({
+    id: String(m._id), from: m.from, text: m.text, at: m.at,
+    ...(m.pose ? { pose: m.pose } : {}),
+    ...(Array.isArray(m.actions) && m.actions.length ? { actions: m.actions } : {}),
+  });
   const studentView = (chat) => ({
     exists: Boolean(chat),
     status: chat?.status || "ai",
@@ -75,8 +112,56 @@ function createSupportRouter({
     messages: (chat?.messages || []).slice(-120).map(pub),
     assistant: Boolean(ai),
   });
-  const msg = (from, text) => ({ from, text, at: now() });
+  const msg = (from, text, extra = {}) => ({
+    from, text, at: now(),
+    ...(extra.pose ? { pose: extra.pose } : {}),
+    ...(Array.isArray(extra.actions) && extra.actions.length ? { actions: extra.actions } : {}),
+  });
   const push = (list) => ({ $each: list, $slice: -L.keepMessages });
+
+  async function resolveCourseName(u) {
+    if (!u) return "";
+    if (typeof u.course === "string" && u.course.trim()) return u.course.trim();
+    if (Course && u.courseId) {
+      const c = await Course.findById(u.courseId).select("name").lean().catch(() => null);
+      if (c?.name) return c.name;
+    }
+    return "";
+  }
+
+  async function loadStudentContext(userId, page = "") {
+    if (!User || !userId) return page ? { page } : null;
+    const u = await User.findById(userId).select("fullName level courseId course tutorBonus").lean().catch(() => null);
+    if (!u) return page ? { page } : null;
+    const [courseName, allowance, reqs, paused] = await Promise.all([
+      resolveCourseName(u),
+      getTutorAllowance ? getTutorAllowance(userId, u.tutorBonus || 0, now()).catch(() => null) : Promise.resolve(null),
+      SubjectRequest ? SubjectRequest.find({ userId }).sort({ createdAt: -1 }).limit(4).select("subject topic status").lean().catch(() => []) : Promise.resolve([]),
+      UsmleTest ? UsmleTest.findOne({ user: userId, status: "active" }).sort({ updatedAt: -1 }).select("label mode items").lean().catch(() => null) : Promise.resolve(null),
+    ]);
+    let pausedUsmle = null;
+    if (paused && Array.isArray(paused.items) && paused.items.length) {
+      const answered = paused.items.filter((x) => x.answer !== null && x.answer !== undefined).length;
+      if (answered < paused.items.length) {
+        pausedUsmle = { id: String(paused._id), label: paused.label || "USMLE Block", mode: paused.mode, answered, total: paused.items.length };
+      }
+    }
+    let testsToday = 0;
+    if (TestResult) {
+      const startOfDay = new Date(now());
+      startOfDay.setUTCHours(0, 0, 0, 0);
+      testsToday = await TestResult.countDocuments({ userId, createdAt: { $gte: startOfDay } }).catch(() => 0);
+    }
+    return {
+      page: cleanPage(page),
+      course: courseName,
+      level: u.level || null,
+      tutorLeft: allowance ? allowance.leftToday + allowance.bonus : null,
+      pausedUsmle,
+      testsToday,
+      requests: (reqs || []).map((r) => ({ subject: r.subject, topic: r.topic, status: r.status })),
+    };
+  }
 
   async function alertAdmin(chat, why) {
     if (chat.alertedAt) return;
@@ -130,26 +215,51 @@ function createSupportRouter({
   router.get("/admin/chats/:id", authenticateAdmin, wrap(async (req, res) => {
     const chat = await SupportChat.findOneAndUpdate({ _id: req.params.id }, { $set: { adminUnread: 0 } }, { returnDocument: "after" }).lean().catch(() => null);
     if (!chat) throw httpError(404, "Chat not found.");
-    const u = User ? await User.findById(chat.user).select("fullName email level course createdAt").lean() : null;
+    const u = User ? await User.findById(chat.user).select("fullName email level courseId course tutorBonus createdAt").lean() : null;
+    const courseName = await resolveCourseName(u);
+    let snapshot = null;
+    if (u && (SubjectRequest || TestResult || getTutorAllowance)) {
+      const weekAgo = new Date(now().getTime() - 7 * 86400000);
+      const [reqs, tests7d, allowance] = await Promise.all([
+        SubjectRequest ? SubjectRequest.find({ userId: chat.user }).select("status").lean().catch(() => []) : Promise.resolve([]),
+        TestResult ? TestResult.countDocuments({ userId: chat.user, createdAt: { $gte: weekAgo } }).catch(() => 0) : Promise.resolve(null),
+        getTutorAllowance ? getTutorAllowance(chat.user, u.tutorBonus || 0, now()).catch(() => null) : Promise.resolve(null),
+      ]);
+      snapshot = {
+        requestsLive: reqs.filter((r) => r.status === "reviewed").length,
+        requestsPending: reqs.filter((r) => r.status === "pending").length,
+        tests7d,
+        tutorLeft: allowance ? allowance.leftToday + allowance.bonus : null,
+      };
+    }
     res.json({
       id: String(chat._id), status: chat.status, handoffReason: chat.handoffReason || "", handoffAt: chat.handoffAt,
+      lastPage: chat.lastPage || "",
       aiToday: chat.aiDay === dayKey(now()) ? chat.aiToday : 0, createdAt: chat.createdAt,
-      user: { id: String(chat.user), name: u?.fullName || "Student", email: u?.email || "", level: u?.level || null, joinedAt: u?.createdAt || null },
+      user: { id: String(chat.user), name: u?.fullName || "Student", email: u?.email || "", level: u?.level || null, course: courseName || null, joinedAt: u?.createdAt || null },
+      snapshot,
       messages: chat.messages.map(pub),
     });
   }));
 
   router.post("/admin/chats/:id/messages", authenticateAdmin, wrap(async (req, res) => {
     const text = cleanText(req.body?.text);
+    const handBack = req.body?.handBack === true;
     if (!text) throw httpError(400, "Write a reply first.");
     if (text.length > 3000) throw httpError(400, "That reply is too long.");
+    const toPush = [msg("admin", text)];
+    const set = { status: handBack ? "ai" : "human", lastMessageAt: now(), lastFrom: "admin", adminUnread: 0, alertedAt: null };
+    if (handBack) {
+      Object.assign(set, { handoffReason: "", handoffAt: null });
+      toPush.push(msg("system", "Dr. Bo is back to help. Tap “Talk to a person” any time you want the team."));
+    }
     const chat = await SupportChat.findOneAndUpdate(
       { _id: req.params.id },
-      { $push: { messages: push([msg("admin", text)]) }, $set: { status: "human", lastMessageAt: now(), lastFrom: "admin", adminUnread: 0, alertedAt: null }, $inc: { studentUnread: 1 } },
+      { $push: { messages: push(toPush) }, $set: set, $inc: { studentUnread: 1 } },
       { returnDocument: "after" },
     ).lean().catch(() => null);
     if (!chat) throw httpError(404, "Chat not found.");
-    res.json({ ok: true, status: chat.status, message: pub(chat.messages[chat.messages.length - 1]) });
+    res.json({ ok: true, status: chat.status, message: pub(chat.messages[chat.messages.length - (handBack ? 2 : 1)]) });
   }));
 
   router.post("/admin/chats/:id/status", authenticateAdmin, wrap(async (req, res) => {
@@ -199,13 +309,25 @@ function createSupportRouter({
     }
   }
 
+  router.get("/context", wrap(async (req, res) => {
+    const ctx = await loadStudentContext(req.userId, req.query.page || "");
+    res.json(ctx || {});
+  }));
+
+  router.post("/chat/reset", wrap(async (req, res) => {
+    const chat = await ensureChat(req.userId);
+    await SupportChat.updateOne({ _id: chat._id }, { $set: { topicResetAt: now() } });
+    res.json({ ok: true });
+  }));
+
   // Talk to a person.
   router.post("/chat/person", wrap(async (req, res) => {
     let chat = await ensureChat(req.userId);
+    const page = cleanPage(req.body?.pathname);
     if (chat.status === "ai") {
       chat = await SupportChat.findOneAndUpdate(
         { _id: chat._id, status: "ai" },
-        { $set: { status: "waiting", handoffReason: "Student asked for a person", handoffAt: now(), lastMessageAt: now(), lastFrom: "system", studentUnread: 0 }, $inc: { adminUnread: 1 }, $push: { messages: push([msg("system", TEAM_REPLY)]) } },
+        { $set: { status: "waiting", handoffReason: "Student asked for a person", handoffAt: now(), lastMessageAt: now(), lastFrom: "system", studentUnread: 0, ...(page ? { lastPage: page } : {}) }, $inc: { adminUnread: 1 }, $push: { messages: push([msg("system", TEAM_REPLY)]) } },
         { returnDocument: "after" },
       ).lean() || await SupportChat.findOne({ _id: chat._id }).lean();
       await alertAdmin(chat, "asked to talk to a person");
@@ -216,6 +338,7 @@ function createSupportRouter({
   router.post("/chat/messages", wrap(async (req, res) => {
     const text = cleanText(req.body?.text);
     const requestId = String(req.body?.requestId || "");
+    const page = cleanPage(req.body?.pathname);
     if (!text) throw httpError(400, "Write a message first.");
     if (text.length > L.textMax) throw httpError(400, `Keep messages under ${L.textMax} characters.`);
     if (!/^[A-Za-z0-9-]{8,80}$/.test(requestId)) throw httpError(400, "Refresh the page and try again.");
@@ -227,7 +350,7 @@ function createSupportRouter({
     }
     chat = await SupportChat.findOneAndUpdate(
       { _id: chat._id },
-      { $push: { messages: push([msg("student", text)]) }, $set: { lastMessageAt: now(), lastFrom: "student", lastRequestId: requestId, studentUnread: 0 }, $inc: { adminUnread: 1 } },
+      { $push: { messages: push([msg("student", text)]) }, $set: { lastMessageAt: now(), lastFrom: "student", lastRequestId: requestId, studentUnread: 0, ...(page ? { lastPage: page } : {}) }, $inc: { adminUnread: 1 } },
       { returnDocument: "after" },
     ).lean();
 
@@ -268,8 +391,12 @@ function createSupportRouter({
     let out = null;
     try {
       const user = User ? await User.findById(req.userId).select("fullName").lean() : null;
-      const history = locked.messages.filter((m) => m.from !== "system").slice(-L.historyForAi);
-      out = await ai({ history, name: firstName(user) });
+      const resetAt = locked.topicResetAt ? new Date(locked.topicResetAt).getTime() : 0;
+      const history = locked.messages
+        .filter((m) => m.from !== "system" && (!resetAt || new Date(m.at).getTime() >= resetAt))
+        .slice(-L.historyForAi);
+      const context = await loadStudentContext(req.userId, page || locked.lastPage || "");
+      out = await ai({ history, name: firstName(user), context });
       await SupportUsage.updateOne({ day: today }, { $inc: { aiCalls: 1 } }, { upsert: true });
     } catch (e) {
       console.error("support assistant:", e.message);
@@ -278,7 +405,7 @@ function createSupportRouter({
     const inc = {};
     const add = [];
     if (out) {
-      add.push(msg("ai", out.reply));
+      add.push(msg("ai", out.reply, { pose: out.pose, actions: out.actions }));
       Object.assign(set, { lastFrom: "ai", aiDay: today, aiToday: usedToday + 1 });
       inc.aiTotal = 1;
       if (out.handoff) {
@@ -286,7 +413,7 @@ function createSupportRouter({
         Object.assign(set, { status: "waiting", handoffReason: out.reason || "Bo couldn't help", handoffAt: now(), lastFrom: "system" });
       }
     } else {
-      add.push(msg("system", "Bo couldn't reply just now. Try again in a moment, or tap “Talk to a person”."));
+      add.push(msg("system", "Dr. Bo couldn't reply just now. Try again in a moment, or tap “Talk to a person”."));
     }
     chat = await SupportChat.findOneAndUpdate(
       { _id: chat._id },
@@ -308,10 +435,16 @@ function createDefaultSupportRouter() {
   // One line at startup, so it's easy to see whether Bo and the alert emails are set up.
   console.log(`Help chat: Bo is ${key ? "ON" : "OFF (no OPENAI_API_KEY; messages go straight to the team)"}; alert emails go to ${to || "nobody (set SUPPORT_ALERT_EMAIL)"}${process.env.BREVO_API_KEY && process.env.EMAIL_FROM_EMAIL ? "" : " but Brevo isn't set up (BREVO_API_KEY / EMAIL_FROM_EMAIL)"}.`);
   const esc = (s) => String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[c]));
+  const { tutorAllowance } = require("../utils/tutorQuota");
   return createSupportRouter({
     SupportChat: require("../models/SupportChat"),
     SupportUsage: require("../models/SupportUsage"),
     User: require("../models/User"),
+    Course: require("../models/Course"),
+    SubjectRequest: require("../models/SubjectRequest"),
+    UsmleTest: require("../models/UsmleTest"),
+    TestResult: require("../models/TestResult"),
+    getTutorAllowance: tutorAllowance,
     authenticate: verifyUserToken,
     authenticateAdmin: verifyAdminToken,
     ai: key ? createOpenAiSupport({ apiKey: key, model: process.env.SUPPORT_AI_MODEL || "gpt-4.1-mini" }) : null,

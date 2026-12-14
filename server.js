@@ -287,6 +287,7 @@ app.use("/api/tests", createDefaultTestRouter());
 app.use("/api/invites", require("./routes/inviteRoutes").createDefaultInviteRouter());
 app.use("/api/challenges", require("./routes/challengeRoutes").createDefaultChallengeRouter());
 app.use("/api/clerking", require("./routes/clerkingRoutes").createDefaultClerkingRouter());
+app.use("/api/usmle", tutorRoutes.createUsmleTutorRouter());
 app.use("/api/usmle", require("./routes/usmleRoutes").createDefaultUsmleRouter());
 app.use("/api/billing", require("./routes/billingRoutes").createDefaultBillingRouter());
 app.use("/api/support", require("./routes/supportRoutes").createDefaultSupportRouter());

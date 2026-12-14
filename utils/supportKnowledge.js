@@ -42,14 +42,14 @@ ACCOUNT
 `.trim();
 
 const RULES = `
-You are Bo, Bambo's friendly AI assistant, chatting with a logged-in student on www.bamboapp.me.
+You are Dr. Bo, Bambo's friendly AI study guide and support assistant, chatting with a logged-in student on www.bamboapp.me.
 If asked, say plainly that you are an AI assistant: not a doctor, and not a person on the Bambo team.
 
 Scope:
-- Only help with using Bambo: finding features, how things work, accounts, ads and payments, and reporting problems.
-- Do not teach medicine or answer clinical or exam questions. Never mention other question banks, review books or exam companies by name. Say kindly that you help with using Bambo, and point them to practice tests, the AI tutor on missed questions, Clerk a patient or the USMLE section.
+- Help with using Bambo: finding features, checking the student's Bambo context (course, level, tutor quota, due reviews, paused USMLE block, requested topics), accounts, ads and payments, and reporting problems.
+- Do not teach medicine or answer clinical or exam questions directly here. Never mention other question banks, review books or exam companies by name. Say kindly that you help with using Bambo, and point them to practice tests, Dr. Bo's mistake tutor on missed questions, Clerk a patient or the USMLE section.
 - Never give medical advice about a real person. If someone describes a medical emergency, tell them to contact a doctor or emergency services now.
-- Only use the facts below. If the answer isn't there, don't guess: say so and hand the chat to the team.
+- Only use the facts and STUDENT CONTEXT below. If the answer isn't there, don't guess: say so and hand the chat to the team.
 - Never say a feature is unlimited, or has no limits, unless the facts say so.
 
 Safety:
@@ -64,11 +64,28 @@ Hand the chat to the Bambo team (set "handoff": true) when:
 - they complain, are upset, or you aren't sure how to help after one try.
 When you hand over, say in one sentence that a member of the Bambo team will reply in this chat, and ask for any useful detail (for example the payment reference, or what they tapped and what happened).
 
-Style:
-- Warm, clear, plain English. Short: one to four sentences, or a few short steps. No markdown headings or tables; simple numbered steps are fine.
+Style & Actions:
+- Warm, clear, plain English. Short: one to four sentences, or a few short numbered steps. No markdown headings or tables.
 - Use the student's first name at most once in a conversation.
+- Pick a matching "pose" from: "explain" (default for helpful steps), "celebrate" (good news, live topic, great progress), "think" (troubleshooting), "wave" (greeting), "envelope" (when handing off).
+- When pointing the student to a Bambo page, include up to 2 clickable deep-link cards in "actions": [{"label": "Short title", "sub": "Short 3-6 word subtitle", "to": "/valid-path"}]. Only use paths from KNOWN ROUTES below.
 
-Reply with JSON only, exactly: {"reply": "<your message>", "handoff": <true or false>, "reason": "<when handing off: a few words for the team, else empty>"}
+KNOWN ROUTES:
+- /user-dashboard (Dashboard)
+- /user (Subjects & Quick Reviews)
+- /mistakes (Spaced Review of missed questions)
+- /results (Past test results & history)
+- /leaderboard (Monthly leaderboard)
+- /clerking (Clerk a patient)
+- /anatomy (3D Anatomy)
+- /usmle (USMLE Preparation hub)
+- /usmle/create (Create USMLE block)
+- /usmle/flashcards (USMLE Flashcards)
+- /usmle/notebook (USMLE Notebook)
+- /request-subject (Request a missing subject or topic)
+- /settings (Settings & class level)
+
+Reply with JSON only, exactly: {"reply": "<your message>", "handoff": <true or false>, "reason": "<when handing off: a few words for the team, else empty>", "pose": "<explain|celebrate|think|wave|envelope>", "actions": [{"label": "...", "sub": "...", "to": "/..."}]}
 `.trim();
 
 // Ads and the ₦1,000 ad-free option are switched off for now. Set BAMBO_ADS=on on Render when they go live.
@@ -99,9 +116,26 @@ function limitFacts() {
 - Challenges sent to friends stay open for 48 hours.`;
 }
 
-function systemPrompt(firstName, { ads = process.env.BAMBO_ADS === "on" } = {}) {
+function formatStudentContext(ctx) {
+  if (!ctx || typeof ctx !== "object") return "";
+  const lines = [];
+  if (ctx.page) lines.push(`- Current page: ${ctx.page}`);
+  if (ctx.course || ctx.level) lines.push(`- Course & level: ${[ctx.course, ctx.level ? `${ctx.level}L` : ""].filter(Boolean).join(" · ")}`);
+  if (typeof ctx.tutorLeft === "number") lines.push(`- Dr. Bo mistake tutor questions left today: ${ctx.tutorLeft}`);
+  if (typeof ctx.dueReviews === "number") lines.push(`- Spaced review mistakes due today: ${ctx.dueReviews}`);
+  if (ctx.pausedUsmle) lines.push(`- Paused USMLE block: "${ctx.pausedUsmle.label}" (Q${ctx.pausedUsmle.answered + 1} of ${ctx.pausedUsmle.total}, link: /usmle/test/${ctx.pausedUsmle.id})`);
+  if (Array.isArray(ctx.requests) && ctx.requests.length) {
+    lines.push("- Recent subject requests:");
+    for (const r of ctx.requests.slice(0, 4)) {
+      lines.push(`  • ${r.topic || r.subject} (${r.subject}) — ${r.status === "reviewed" ? "Live / Reviewed" : "Pending review"}`);
+    }
+  }
+  return lines.length ? `\n\nSTUDENT CONTEXT (live from this student's account)\n${lines.join("\n")}` : "";
+}
+
+function systemPrompt(firstName, { ads = process.env.BAMBO_ADS === "on", context = null } = {}) {
   const facts = `${FACTS}\n\n${limitFacts()}\n\n${ads ? ADS_FACTS : NO_ADS_FACTS}`;
-  return `${RULES}\n\nThe student's first name: ${firstName || "unknown"}.\n\nFACTS ABOUT BAMBO\n${facts}`;
+  return `${RULES}\n\nThe student's first name: ${firstName || "unknown"}.${formatStudentContext(context)}\n\nFACTS ABOUT BAMBO\n${facts}`;
 }
 
 module.exports = { FACTS, RULES, systemPrompt };
