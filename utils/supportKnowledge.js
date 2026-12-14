@@ -30,6 +30,7 @@ USMLE PREPARATION (Clinical → USMLE preparation)
 - Flashcards with spaced review, a 4×5 timed self-assessment with a score report, and a Notebook for saved notes, tables and objectives (it can be printed as PDF).
 - "Why your pick was tempting" explains wrong choices, and "Try a twin question" gives a new question on the same topic.
 - Co-Block: share a block code with friends; everyone does the same questions within 24 hours and compares answers after finishing.
+- Read by system: each USMLE system as one connected reading, from anatomy to drugs. Blue terms open that topic's questions. Select text and tap Highlight to save it to the Notebook (Highlights). Mark sections as read. Open it from the USMLE hub.
 - Something wrong with a USMLE question: use "Report a problem" under the explanation.
 
 SETTINGS (avatar → Settings & class level)
@@ -82,6 +83,7 @@ KNOWN ROUTES:
 - /usmle/create (Create USMLE block)
 - /usmle/flashcards (USMLE Flashcards)
 - /usmle/notebook (USMLE Notebook)
+- /usmle/read (Read by system)
 - /request-subject (Request a missing subject or topic)
 - /settings (Settings & class level)
 
