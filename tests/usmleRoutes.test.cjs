@@ -119,12 +119,13 @@ async function fixture(t, opts = {}) {
     UsmleReport: model(() => ({ status: 'open', message: '', adminNote: '', resolvedAt: null })),
     UsmleNote: model(() => ({ note: '', tableSaved: false, objectiveSaved: false, step: 'step1' })),
     UsmleCoBlock: model(() => ({ members: [], step: 'step1' })),
+    UsmleReading: model(() => ({ done: [], highlights: [], last: null, step: 'step1' })),
     User: model(),
   };
   M.User.docs.push({ _id: 'b'.repeat(24), fullName: 'Ada Okafor', email: 'ada@example.com' }, { _id: 'c'.repeat(24), fullName: 'Tolu Bello', email: 'tolu@example.com' }, { _id: 'd'.repeat(24), fullName: 'Bayo Ade', email: 'bayo@example.com' });
   let clock = new Date('2026-12-14T09:00:00Z');
   const app = express(); app.use(express.json({ limit: '8mb' }));
-  app.use('/api/usmle', createUsmleRouter({ ...M, now: () => clock, random: () => 0.42, assessment: opts.assessment || { blocks: 2, perBlock: 3, minutesPerBlock: 10 } }));
+  app.use('/api/usmle', createUsmleRouter({ ...M, now: () => clock, random: () => 0.42, ...(opts.reading ? { reading: opts.reading } : {}), assessment: opts.assessment || { blocks: 2, perBlock: 3, minutesPerBlock: 10 } }));
   const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   t.after(() => new Promise((r) => server.close(r)));
   const base = `http://127.0.0.1:${server.address().port}/api/usmle`;
@@ -471,7 +472,7 @@ test('notebook: runner notes, saved tables and objectives, search, filters, open
   assert.deepEqual(blk.body.items[0].reveal.saved, { table: true, objective: false });
   assert.equal(blk.body.items[0].note, 'Low citrulline + high orotic acid = OTC');
   const nb = await f.call('GET', '/notebook');
-  assert.deepEqual(nb.body.counts, { all: 2, notes: 1, tables: 1, objectives: 1 });
+  assert.deepEqual(nb.body.counts, { all: 2, notes: 1, tables: 1, objectives: 1, highlights: 0 });
   const first = nb.body.entries.find((e) => e.qid === a.qid);
   assert.equal(first.table.columns[0], 'Urea cycle defect');
   assert.deepEqual(first.open, { testId: id, index: 0 });
@@ -609,4 +610,86 @@ test('Co-Block: share by code, friends get the same block, answers stay hidden u
   const asmt = f.M.UsmleTest.docs.find((d) => d._id === ownTest);
   asmt.kind = 'assessment'; asmt.coCode = null;
   assert.equal((await f.call('POST', '/co', { testId: ownTest })).status, 400, 'assessment blocks are not shared');
+});
+
+test('read by system: contents, topic links, highlights saved to the notebook, and progress', async (t) => {
+  const { build } = require('../usmle/reading');
+  const reading = build({
+    cardiovascular: [
+      '# Cardiovascular',
+      '> The heart is a **pump**.',
+      '## Heart failure {heart-failure} [phys, pharm]',
+      'Low output turns on [[renin|hypertension]] and the sympathetic system.',
+      '- Loop diuretics relieve congestion.',
+      '| Drug | Effect |',
+      '| Spironolactone | Fewer deaths |',
+      '## Hypertension {hypertension} [path]',
+      'Most is primary. Check the [[acid-base|acid-base-disorders]] picture.',
+      '! Exam trap: ACE inhibitors raise potassium.',
+    ].join('\n'),
+    renal: '# Renal\n## Acid-base disorders {acid-base-disorders}\nBicarbonate falls in metabolic acidosis.',
+    general: '# General\n## Broken\nA link to [[nowhere|not-a-topic]].',
+  });
+  assert.equal(reading.errors.length, 1, 'a broken file is left out, not fatal');
+  assert.match(reading.errors[0], /unknown topic "not-a-topic"/);
+  const f = await seeded(t, { reading });
+
+  const list = (await f.call('GET', '/reading')).body;
+  assert.deepEqual(list.systems.map((s) => [s.id, s.sections, s.done, s.highlights]), [['cardiovascular', 2, 0, 0], ['renal', 1, 0, 0]]);
+  assert.equal(list.resume, null);
+  assert.equal((await f.call('GET', '/reading/general')).status, 404);
+
+  const cvs = (await f.call('GET', '/reading/cardiovascular')).body;
+  assert.deepEqual(cvs.sections.map((s) => [s.id, s.topic, s.subjects]), [['heart-failure', 'heart-failure', ['Physiology', 'Pharmacology']], ['hypertension', 'hypertension', ['Pathology']]]);
+  assert.equal(cvs.intro[0].x[1].b, true);
+  assert.deepEqual(cvs.topics['heart-failure'], { id: 'heart-failure', name: cvs.topics['heart-failure'].name, system: 'cardiovascular', systemName: 'Cardiovascular', total: 2, unused: 2, home: { system: 'cardiovascular', section: 'heart-failure' } });
+  assert.deepEqual(cvs.topics['acid-base-disorders'].home, { system: 'renal', section: 'acid-base-disorders' }, 'a link into another system knows where to read it');
+  assert.equal(cvs.topics['acid-base-disorders'].total, 2);
+  assert.deepEqual(cvs.next, { id: 'renal', name: 'Renal and urinary' });
+  assert.equal(cvs.sections[1].blocks[1].type, 'note');
+
+  // highlights: trimmed, joined when they touch, checked against the real text
+  const hl = (items, who) => f.call('POST', '/reading/cardiovascular/highlights', { items }, who);
+  let r = await hl([{ leaf: 'heart-failure/0', start: 0, end: 11 }]);
+  assert.equal(r.status, 201);
+  assert.deepEqual(r.body.highlights.map((h) => [h.leaf, h.start, h.end]), [['heart-failure/0', 0, 10]], 'trailing space trimmed');
+  r = await hl([{ leaf: 'heart-failure/0', start: 4, end: 25 }, { leaf: 'heart-failure/2.1.0', start: 0, end: 14 }]);
+  assert.deepEqual(r.body.highlights.map((h) => [h.leaf, h.start, h.end]).sort(), [['heart-failure/0', 0, 25], ['heart-failure/2.1.0', 0, 14]]);
+  assert.equal((await hl([{ leaf: 'heart-failure/0', start: 3, end: 4 }])).status, 400, 'a space alone is not a highlight');
+  const partWord = await hl([{ leaf: 'heart-failure/0', start: 36, end: 40 }], 'u3');
+  assert.deepEqual(partWord.body.highlights.map((h) => [h.start, h.end]), [[34, 45]], '"mpat" grows to the whole word "sympathetic"');
+  assert.equal((await hl([{ leaf: 'nope/0', start: 0, end: 5 }])).status, 400);
+  assert.equal((await hl([{ leaf: 'heart-failure/0', start: 0, end: 4 }], 'u2')).status, 201, 'another student has their own');
+  assert.equal(f.M.UsmleReading.docs.find((d) => d.user === 'b'.repeat(24)).highlights.find((h) => h.leaf === 'heart-failure/0').text, 'Low output turns on renin');
+
+  // progress
+  assert.equal((await f.call('PUT', '/reading/cardiovascular/progress', { section: 'nope', done: true })).status, 400);
+  const p = (await f.call('PUT', '/reading/cardiovascular/progress', { section: 'heart-failure', done: true })).body;
+  assert.deepEqual([p.done, p.last], [['heart-failure'], 'heart-failure']);
+  const after = (await f.call('GET', '/reading')).body;
+  assert.deepEqual([after.systems[0].done, after.systems[0].highlights], [1, 2]);
+  assert.deepEqual(after.resume, { id: 'cardiovascular', name: 'Cardiovascular', done: 1, sections: 2, last: 'heart-failure' });
+  const ov = (await f.call('GET', '/overview')).body;
+  assert.deepEqual(ov.reading, { systems: 2, sections: 3, done: 1, resume: after.resume });
+  assert.equal(ov.notebook, 1, 'one section with highlights is one notebook entry');
+
+  // notebook
+  const nb = (await f.call('GET', '/notebook?type=highlights')).body;
+  assert.equal(nb.counts.highlights, 1);
+  assert.equal(nb.entries.length, 1);
+  assert.deepEqual(nb.entries[0].highlights.map((h) => h.text), ['Low output turns on renin', 'Spironolactone'], 'in reading order');
+  assert.deepEqual(nb.entries[0].open, { system: 'cardiovascular', section: 'heart-failure' });
+  assert.equal((await f.call('GET', '/notebook?q=spironolactone')).body.entries.length, 1, 'highlights are searchable');
+  assert.equal((await f.call('GET', '/notebook?type=notes')).body.entries.length, 0);
+
+  // a highlight whose text has since changed is not shown
+  const doc = f.M.UsmleReading.docs.find((d) => d.user === 'b'.repeat(24));
+  const drifted = doc.highlights.find((h) => h.leaf === 'heart-failure/2.1.0');
+  drifted.text = 'Eplerenone';
+  assert.equal((await f.call('GET', '/reading/cardiovascular')).body.highlights.length, 1);
+  drifted.text = 'Spironolactone';
+
+  const del = await f.call('DELETE', `/reading/cardiovascular/highlights/${drifted.hid}`);
+  assert.deepEqual(del.body.highlights.map((h) => h.leaf), ['heart-failure/0']);
+  assert.equal((await f.call('PUT', '/reading/cardiovascular/progress', { section: 'heart-failure', done: false })).body.done.length, 0);
 });

@@ -4,6 +4,7 @@ const mongoose = require("mongoose");
 const { verifyUserToken, verifyAdminToken } = require("../middleware/authMiddleware");
 const bankData = require("../usmle");
 const srs = require("../usmle/srs");
+const readingData = require("../usmle/reading").load();
 
 // USMLE preparation (Clinical ▾ → USMLE preparation): question blocks in tutor or timed mode,
 // performance, flashcards with spaced review, and self-assessments. Admin routes take uploads
@@ -137,8 +138,8 @@ const STOP = new Set("this that with from which these those their there than the
 const keyWords = (s) => new Set((String(s || "").toLowerCase().match(/[a-z0-9]{4,}/g) || []).filter((w) => !STOP.has(w)));
 
 function createUsmleRouter({
-  UsmleQuestion, UsmleTest, UsmleAnswer, UsmleCard, UsmleReport, UsmleNote = null, UsmleCoBlock = null, User = null,
-  data = bankData, now = () => new Date(), random = Math.random,
+  UsmleQuestion, UsmleTest, UsmleAnswer, UsmleCard, UsmleReport, UsmleNote = null, UsmleCoBlock = null, UsmleReading = null, User = null,
+  data = bankData, reading = readingData, now = () => new Date(), random = Math.random,
   authenticate = verifyUserToken, authenticateAdmin = verifyAdminToken,
   assessment = { blocks: 4, perBlock: 40, minutesPerBlock: 60 },
 }) {
@@ -603,12 +604,14 @@ function createUsmleRouter({
     const used = answers.filter((a) => inBank.has(String(a.q)));
     const first = (s) => used.filter((a) => a.firstStatus === s).length;
     const correct = first("correct"), incorrect = first("incorrect"), omitted = first("omitted");
-    const [active, cards, assessments, notebook] = await Promise.all([
+    const [active, cards, assessments, notebook, readDocs] = await Promise.all([
       UsmleTest.find({ user, step, kind: "practice", status: "active" }).sort({ updatedAt: -1 }).limit(20).lean(),
       UsmleCard.find({ user, step }).select("due").lean(),
       UsmleTest.find({ user, step, kind: "assessment" }).select("assessment block status score createdAt").lean(),
       UsmleNote ? UsmleNote.find({ user, step }).select("note tableSaved objectiveSaved").lean() : [],
+      readingDocs(user, step),
     ]);
+    const read = readingSummary(readDocs);
     const bySubject = Object.entries(groupBy(used.filter((a) => a.firstStatus !== "pending"), "subject"))
       .map(([id, l]) => ({ id, name: nameOf(SUBJECTS, id), answered: l.length, pct: pct(l.filter((a) => a.firstStatus === "correct").length, l.length) }))
       .filter((s) => s.answered >= 5)
@@ -627,7 +630,8 @@ function createUsmleRouter({
       coToDo: active.filter((t) => t.coCode).length,
       cardsDue: cards.filter((c) => new Date(c.due) <= now()).length,
       cardsTotal: cards.length,
-      notebook: notebook.filter(hasContent).length,
+      notebook: notebook.filter(hasContent).length + readDocs.reduce((n, d) => n + new Set((d.highlights || []).map((h) => h.section)).size, 0),
+      reading: reading.systems.size ? { systems: read.systems.length, sections: read.systems.reduce((n, s) => n + s.sections, 0), done: read.systems.reduce((n, s) => n + s.done, 0), resume: read.resume } : null,
       weakestSubject: bySubject[0] || null,
       assessment: {
         size: need, blocks: assessment.blocks, perBlock: assessment.perBlock, minutesPerBlock: assessment.minutesPerBlock,
@@ -919,9 +923,9 @@ function createUsmleRouter({
   }));
 
   // ---------- Notebook: notes, saved explanation tables and saved objectives ----------
-  const NOTE_TYPES = ["all", "notes", "tables", "objectives"];
+  const NOTE_TYPES = ["all", "notes", "tables", "objectives", "highlights"];
   router.get("/notebook", wrap(async (req, res) => {
-    const empty = { entries: [], counts: { all: 0, notes: 0, tables: 0, objectives: 0 }, bySystem: [] };
+    const empty = { entries: [], counts: { all: 0, notes: 0, tables: 0, objectives: 0, highlights: 0 }, bySystem: [] };
     if (!UsmleNote) return res.json(empty);
     const step = stepOf(req.query.step);
     const user = req.userId;
@@ -961,17 +965,31 @@ function createUsmleRouter({
         kinds: { note: Boolean(String(n.note || "").trim()), table: Boolean(table), objective: Boolean(objective) },
       };
     }).filter(Boolean);
+    // Passages highlighted while reading a system: one entry for each section.
+    for (const d of await readingDocs(user, step)) {
+      const sys = reading.systems.get(d.system);
+      for (const [section, list] of Object.entries(groupBy(d.highlights || [], "section"))) {
+        const sec = sys?.doc.sections.find((s) => s.id === section);
+        const sorted = [...list].sort((a, b) => (sys?.order.get(a.leaf) ?? 0) - (sys?.order.get(b.leaf) ?? 0) || a.start - b.start);
+        entries.push({
+          rid: `${d.system}:${section}`, reading: true, system: d.system, systemName: nameOf(SYSTEMS, d.system), topic: sec?.topic || null, topicName: sec?.title || "Reading",
+          updatedAt: new Date(Math.max(...list.map((h) => new Date(h.at || 0).getTime()))), note: "", table: null, objective: "", lead: "",
+          highlights: sorted.map((h) => ({ id: h.hid, text: h.text })), open: sec ? { system: d.system, section } : null,
+          kinds: { note: false, table: false, objective: false, highlight: true },
+        });
+      }
+    }
     const search = String(req.query.q || "").trim().toLowerCase();
     if (search) {
       const words = search.split(/\s+/);
       entries = entries.filter((e) => {
-        const hay = [e.qid, e.note, e.systemName, e.topicName, e.objective, e.lead, ...(e.table ? [...e.table.columns, ...e.table.rows.flat()] : [])].join(" ").toLowerCase();
+        const hay = [e.qid, e.note, e.systemName, e.topicName, e.objective, e.lead, ...(e.table ? [...e.table.columns, ...e.table.rows.flat()] : []), ...(e.highlights || []).map((h) => h.text)].join(" ").toLowerCase();
         return words.every((w) => hay.includes(w));
       });
     }
     const type = NOTE_TYPES.includes(req.query.type) ? req.query.type : "all";
     const system = SYSTEMS.has(req.query.system) ? req.query.system : "";
-    const ofType = (l, ty) => (ty === "all" ? l : l.filter((e) => e.kinds[{ notes: "note", tables: "table", objectives: "objective" }[ty]]));
+    const ofType = (l, ty) => (ty === "all" ? l : l.filter((e) => e.kinds[{ notes: "note", tables: "table", objectives: "objective", highlights: "highlight" }[ty]]));
     const inSystem = system ? entries.filter((e) => e.system === system) : entries;
     const counts = Object.fromEntries(NOTE_TYPES.map((ty) => [ty, ofType(inSystem, ty).length]));
     const bySystem = Object.entries(groupBy(ofType(entries, type), "system"))
@@ -1003,6 +1021,122 @@ function createUsmleRouter({
     const doc = await saveNote(req.userId, { q: q._id, qid: q.qid, system: q.system, topic: q.topic }, fields);
     const kept = hasContent(doc);
     res.json({ qid: q.qid, note: kept ? doc.note || "" : "", saved: { table: kept && Boolean(doc.tableSaved), objective: kept && Boolean(doc.objectiveSaved) }, removed: !kept });
+  }));
+
+  // ---------- Read by system: integrated notes, reading progress and highlights ----------
+  const READ_MAX_HL = 300; // highlights a student can keep in one system
+  const READ_MAX_TEXT = 600; // longest single highlight, in characters
+  async function readingDocs(user, step) {
+    return UsmleReading ? UsmleReading.find({ user, step }).lean() : [];
+  }
+  function readingSummary(docs) {
+    const mine = new Map(docs.map((d) => [d.system, d]));
+    const systems = [...reading.systems.values()].map(({ doc }) => {
+      const st = mine.get(doc.id);
+      const ids = new Set(doc.sections.map((s) => s.id));
+      return {
+        id: doc.id, name: doc.name, group: doc.group, sections: doc.sections.length, minutes: doc.minutes,
+        done: (st?.done || []).filter((id) => ids.has(id)).length, highlights: (st?.highlights || []).length,
+        last: st && ids.has(st.last) ? st.last : null, openedAt: st?.updatedAt || null,
+      };
+    });
+    const recent = systems.filter((s) => s.openedAt && s.done < s.sections).sort((a, b) => new Date(b.openedAt) - new Date(a.openedAt))[0];
+    return { systems, resume: recent ? { id: recent.id, name: recent.name, done: recent.done, sections: recent.sections, last: recent.last } : null };
+  }
+  const readingOf = (req) => {
+    const entry = reading.systems.get(String(req.params.system));
+    if (!entry) throw httpError(404, "This reading isn't available yet.");
+    return entry;
+  };
+  const publicHighlights = (entry, st) =>
+    (st?.highlights || [])
+      .filter((h) => entry.leaves.get(h.leaf)?.text.slice(h.start, h.end) === h.text) // skip ones the text has moved under
+      .map((h) => ({ id: h.hid, leaf: h.leaf, start: h.start, end: h.end }));
+  const readingState = (user, system) => (UsmleReading ? UsmleReading.findOne({ user, system }).lean() : null);
+  const saveReading = (user, step, system, fields) =>
+    UsmleReading.findOneAndUpdate({ user, system }, { $set: { step, ...fields } }, { upsert: true, returnDocument: "after" }).lean();
+
+  router.get("/reading", wrap(async (req, res) => {
+    const step = stepOf(req.query.step);
+    res.json({ step, groups: taxonomy.groups, ...readingSummary(await readingDocs(req.userId, step)) });
+  }));
+
+  router.get("/reading/:system", wrap(async (req, res) => {
+    const step = stepOf(req.query.step);
+    const entry = readingOf(req);
+    const { doc } = entry;
+    const [{ qs, rec }, st] = await Promise.all([userState(req.userId, step), readingState(req.userId, doc.id)]);
+    const byTop = groupBy(qs, "topic");
+    const topics = {};
+    for (const id of entry.topics) {
+      const t = TOPICS.get(id), c = counts(byTop[id] || [], rec);
+      topics[id] = { id, name: t.name, system: t.system, systemName: nameOf(SYSTEMS, t.system), total: c.total, unused: c.unused, home: reading.topicHome.get(id) || null };
+    }
+    const order = [...reading.systems.keys()];
+    const next = reading.systems.get(order[order.indexOf(doc.id) + 1])?.doc;
+    const ids = new Set(doc.sections.map((s) => s.id));
+    res.json({
+      id: doc.id, name: doc.name, minutes: doc.minutes, intro: doc.intro, sections: doc.sections, topics,
+      done: (st?.done || []).filter((id) => ids.has(id)), last: st && ids.has(st.last) ? st.last : null,
+      highlights: publicHighlights(entry, st), next: next ? { id: next.id, name: next.name } : null,
+    });
+  }));
+
+  router.put("/reading/:system/progress", wrap(async (req, res) => {
+    if (!UsmleReading) throw httpError(503, "Reading progress isn't available right now.");
+    const { doc } = readingOf(req);
+    const b = req.body || {};
+    const section = String(b.section || "");
+    if (!doc.sections.some((s) => s.id === section)) throw httpError(400, "That section isn't in this reading.");
+    const st = await readingState(req.userId, doc.id);
+    const done = new Set(st?.done || []);
+    if (b.done === true) done.add(section);
+    if (b.done === false) done.delete(section);
+    const saved = await saveReading(req.userId, stepOf(b.step), doc.id, { done: [...done], last: section });
+    res.json({ done: saved.done, last: saved.last });
+  }));
+
+  router.post("/reading/:system/highlights", wrap(async (req, res) => {
+    if (!UsmleReading) throw httpError(503, "Highlights aren't available right now.");
+    const entry = readingOf(req);
+    const items = Array.isArray(req.body?.items) ? req.body.items.slice(0, 20) : [];
+    const st = await readingState(req.userId, entry.doc.id);
+    let list = [...(st?.highlights || [])];
+    let added = 0;
+    for (const it of items) {
+      const leaf = entry.leaves.get(String(it?.leaf || ""));
+      if (!leaf || !Number.isInteger(it.start) || !Number.isInteger(it.end)) continue;
+      let start = Math.max(0, it.start), end = Math.min(leaf.text.length, it.end);
+      while (start < end && /\s/.test(leaf.text[start])) start++;
+      while (end > start && /\s/.test(leaf.text[end - 1])) end--;
+      // Whole words only, so a highlight never stops halfway through one.
+      const w = (i) => /[\p{L}\p{N}]/u.test(leaf.text[i] || "");
+      while (start > 0 && w(start) && w(start - 1)) start--;
+      while (end < leaf.text.length && w(end - 1) && w(end)) end++;
+      if (end - start < 2) continue;
+      // Joins up with any highlight it touches in the same passage.
+      const touching = list.filter((h) => h.leaf === it.leaf && h.start <= end && h.end >= start);
+      for (const h of touching) { start = Math.min(start, h.start); end = Math.max(end, h.end); }
+      if (end - start > READ_MAX_TEXT) throw httpError(400, "That's a lot to highlight at once. Pick a shorter passage.");
+      list = list.filter((h) => !touching.includes(h));
+      list.push({ hid: crypto.randomBytes(8).toString("hex"), section: leaf.section, leaf: it.leaf, start, end, text: leaf.text.slice(start, end), at: now() });
+      added++;
+    }
+    if (!added) throw httpError(400, "Select some of the text first.");
+    if (list.length > READ_MAX_HL) throw httpError(400, "You've reached the highlight limit for this system. Remove a few to add more.", { reason: "limit" });
+    const saved = await saveReading(req.userId, stepOf(req.body?.step), entry.doc.id, { highlights: list });
+    res.status(201).json({ highlights: publicHighlights(entry, saved) });
+  }));
+
+  router.delete("/reading/:system/highlights/:hid", wrap(async (req, res) => {
+    if (!UsmleReading) throw httpError(503, "Highlights aren't available right now.");
+    const system = String(req.params.system);
+    const st = await readingState(req.userId, system); // works even if the reading itself was withdrawn
+    if (!st) throw httpError(404, "Highlight not found.");
+    const list = (st.highlights || []).filter((h) => h.hid !== String(req.params.hid));
+    const saved = await saveReading(req.userId, st.step || "step1", system, { highlights: list });
+    const entry = reading.systems.get(system);
+    res.json({ highlights: entry ? publicHighlights(entry, saved) : [] });
   }));
 
   // ---------- Flashcards ----------
@@ -1366,6 +1500,7 @@ function createDefaultUsmleRouter() {
     UsmleReport: require("../models/UsmleReport"),
     UsmleNote: require("../models/UsmleNote"),
     UsmleCoBlock: require("../models/UsmleCoBlock"),
+    UsmleReading: require("../models/UsmleReading"),
     User: require("../models/User"),
   });
 }
