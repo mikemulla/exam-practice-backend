@@ -29,6 +29,10 @@ app.use(helmet());
 app.use(
   express.json({
     limit: "8mb",
+    // Keep the raw body for payment webhooks: Paystack signs the exact bytes it sends.
+    verify: (req, _res, buf) => {
+      if (req.originalUrl.startsWith("/api/billing/")) req.rawBody = buf;
+    },
   }),
 );
 
@@ -284,6 +288,8 @@ app.use("/api/invites", require("./routes/inviteRoutes").createDefaultInviteRout
 app.use("/api/challenges", require("./routes/challengeRoutes").createDefaultChallengeRouter());
 app.use("/api/clerking", require("./routes/clerkingRoutes").createDefaultClerkingRouter());
 app.use("/api/usmle", require("./routes/usmleRoutes").createDefaultUsmleRouter());
+app.use("/api/billing", require("./routes/billingRoutes").createDefaultBillingRouter());
+app.use("/api/support", require("./routes/supportRoutes").createDefaultSupportRouter());
 
 app.use("/api/leaderboard", createDefaultLeaderboardRouter());
 
