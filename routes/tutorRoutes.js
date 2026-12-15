@@ -98,7 +98,9 @@ function respond(error, res) {
 function createUsmleTutorRouter({ Test = UsmleTest, Question = UsmleQuestion, Conversation = TutorConversation,
   authenticate = verifyUserToken, generate = generateTutorTurn, reserve = (userId) => reserveTutorQuota(userId, new Date(), undefined, User) } = {}) {
   const router = express.Router();
-  router.use(authenticate);
+  // Check the student login on the tutor's own address only. This router shares /api/usmle with the
+  // main USMLE routes, so a router-wide check would refuse admin requests (and sign the admin out).
+  router.use("/tests/:testId/questions/:questionId/tutor", authenticate);
   async function context(req) {
     const { testId, questionId } = req.params;
     if (typeof testId !== "string" || !mongoose.isValidObjectId(testId) || typeof questionId !== "string" || !questionId.trim()) {
