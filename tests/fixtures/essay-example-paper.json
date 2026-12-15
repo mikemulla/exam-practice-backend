@@ -1,0 +1,333 @@
+{
+ "papers": [
+  {
+   "id": "MBBS-200-ANATOMY-2MB-2023-EXAMPLE",
+   "course": "MBBS",
+   "level": 200,
+   "subject": "Anatomy",
+   "exam": "2nd MB Professional Exam",
+   "year": 2023,
+   "credit": "Sent by the 200L class",
+   "questions": [
+    {
+     "label": "2",
+     "text": "Write short notes on: (a) the rotator cuff (b) the anatomical snuffbox.",
+     "marks": 10,
+     "topic": "Upper limb",
+     "answerSource": "written",
+     "parts": [
+      {
+       "label": "(a)",
+       "title": "The rotator cuff",
+       "marks": 5
+      },
+      {
+       "label": "(b)",
+       "title": "The anatomical snuffbox",
+       "marks": 5
+      }
+     ],
+     "answer": {
+      "intro": "",
+      "sections": [
+       {
+        "heading": "(a) The rotator cuff",
+        "part": "(a)",
+        "marks": 5,
+        "body": [
+         {
+          "type": "p",
+          "text": "The rotator cuff is a group of **four short muscles** that pass from the scapula to the upper humerus. Their tendons blend with the capsule of the shoulder joint and hold the head of the humerus firmly in the shallow glenoid cavity during movement."
+         },
+         {
+          "type": "table",
+          "columns": [
+           "Muscle",
+           "Origin",
+           "Insertion",
+           "Nerve",
+           "Main action"
+          ],
+          "rows": [
+           [
+            "Supraspinatus",
+            "Supraspinous fossa",
+            "Greater tubercle, upper facet",
+            "Suprascapular nerve",
+            "Starts abduction (first 15 degrees)"
+           ],
+           [
+            "Infraspinatus",
+            "Infraspinous fossa",
+            "Greater tubercle, middle facet",
+            "Suprascapular nerve",
+            "Lateral rotation"
+           ],
+           [
+            "Teres minor",
+            "Upper part of the lateral border of the scapula",
+            "Greater tubercle, lower facet",
+            "Axillary nerve",
+            "Lateral rotation"
+           ],
+           [
+            "Subscapularis",
+            "Subscapular fossa",
+            "Lesser tubercle",
+            "Upper and lower subscapular nerves",
+            "Medial rotation"
+           ]
+          ]
+         },
+         {
+          "type": "p",
+          "text": "**Applied anatomy:** the cuff is weakest below, where no muscle supports the capsule, so the shoulder usually dislocates downward and forward. The supraspinatus tendon can be pinched under the acromion, giving a painful arc between about 60 and 120 degrees of abduction, and it is the tendon most often torn in older adults."
+         }
+        ]
+       },
+       {
+        "heading": "(b) The anatomical snuffbox",
+        "part": "(b)",
+        "marks": 5,
+        "body": [
+         {
+          "type": "p",
+          "text": "The anatomical snuffbox is a triangular hollow on the back of the wrist, on the thumb side, seen clearly when the thumb is fully extended."
+         },
+         {
+          "type": "list",
+          "ordered": false,
+          "items": [
+           "**Lateral (front) boundary:** tendons of abductor pollicis longus and extensor pollicis brevis.",
+           "**Medial (back) boundary:** tendon of extensor pollicis longus.",
+           "**Floor:** the scaphoid and trapezium, with the radial styloid above and the base of the first metacarpal below.",
+           "**Roof:** skin and fascia, crossed by the start of the cephalic vein and by branches of the superficial radial nerve.",
+           "**Content:** the radial artery, which crosses the floor on its way to the back of the hand."
+          ]
+         },
+         {
+          "type": "p",
+          "text": "**Applied anatomy:** tenderness in the snuffbox after a fall on the outstretched hand suggests a **fracture of the scaphoid**. Blood reaches the scaphoid from its distal end, so the proximal fragment may lose its supply and undergo avascular necrosis. The radial pulse can also be felt here, and the cephalic vein here is a common site for a cannula."
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "label": "3",
+     "text": "Describe the inguinal canal under the following headings: (a) boundaries (b) contents (c) applied anatomy.",
+     "marks": 15,
+     "topic": "Abdomen",
+     "answerSource": "uploaded",
+     "parts": [
+      {
+       "label": "(a)",
+       "title": "Boundaries",
+       "marks": 6
+      },
+      {
+       "label": "(b)",
+       "title": "Contents",
+       "marks": 4
+      },
+      {
+       "label": "(c)",
+       "title": "Applied anatomy",
+       "marks": 5
+      }
+     ],
+     "answer": {
+      "intro": "The inguinal canal is an oblique passage, about 4 cm long in adults, through the lower part of the anterior abdominal wall, just above the medial half of the inguinal ligament. It begins at the **deep inguinal ring**, an opening in the transversalis fascia about 1.25 cm above the midpoint of the inguinal ligament and lateral to the inferior epigastric vessels. It ends at the **superficial inguinal ring**, a triangular gap in the external oblique aponeurosis just above and lateral to the pubic tubercle.",
+      "sections": [
+       {
+        "heading": "(a) Boundaries",
+        "part": "(a)",
+        "marks": 6,
+        "body": [
+         {
+          "type": "list",
+          "ordered": false,
+          "items": [
+           "**Anterior wall:** the external oblique aponeurosis along the whole canal, strengthened in its lateral third by the fleshy fibres of the internal oblique, in front of the deep ring.",
+           "**Posterior wall:** the transversalis fascia along the whole canal, strengthened medially by the conjoint tendon, behind the superficial ring.",
+           "**Roof:** the arching lower fibres of the internal oblique and transversus abdominis as they pass medially to form the conjoint tendon.",
+           "**Floor:** the grooved upper surface of the inguinal ligament, completed medially by the lacunar ligament."
+          ]
+         },
+         {
+          "type": "p",
+          "text": "Each ring is therefore backed by a strong layer: the deep ring from the front by the internal oblique, and the superficial ring from behind by the conjoint tendon. When abdominal pressure rises, as in coughing or straining, the arching muscles of the roof contract and flatten the canal, closing it like a shutter. Together with the oblique course of the canal, this protects the wall against herniation."
+         }
+        ]
+       },
+       {
+        "heading": "(b) Contents",
+        "part": "(b)",
+        "marks": 4,
+        "body": [
+         {
+          "type": "list",
+          "ordered": false,
+          "items": [
+           "**In males, the spermatic cord:** ductus deferens, testicular artery, artery to the ductus deferens, cremasteric artery, pampiniform plexus of veins, lymphatics, the genital branch of the genitofemoral nerve and sympathetic fibres.",
+           "**In females, the round ligament of the uterus,** with a few lymphatic vessels.",
+           "**In both sexes, the ilioinguinal nerve,** which enters the canal through its wall rather than through the deep ring, and leaves through the superficial ring."
+          ]
+         }
+        ]
+       },
+       {
+        "heading": "(c) Applied anatomy",
+        "part": "(c)",
+        "marks": 5,
+        "body": [
+         {
+          "type": "p",
+          "text": "**Indirect inguinal hernia** is the most common hernia in both sexes. The sac enters the deep ring, lateral to the inferior epigastric vessels, and runs along the canal inside the coverings of the cord, often reaching the scrotum. It follows a patent processus vaginalis, so it is congenital in origin and common in young males."
+         },
+         {
+          "type": "p",
+          "text": "**Direct inguinal hernia** pushes forward through a weak posterior wall in the inguinal (Hesselbach) triangle, medial to the inferior epigastric vessels. It is acquired, usually seen in older men, and rarely enters the scrotum."
+         },
+         {
+          "type": "table",
+          "columns": [
+           "Inguinal triangle boundary",
+           "Structure"
+          ],
+          "rows": [
+           [
+            "Lateral",
+            "Inferior epigastric vessels"
+           ],
+           [
+            "Medial",
+            "Lateral border of rectus abdominis"
+           ],
+           [
+            "Inferior",
+            "Inguinal ligament"
+           ]
+          ]
+         },
+         {
+          "type": "p",
+          "text": "**Nerve injury in hernia repair:** damage to the ilioinguinal nerve causes numbness over the root of the penis or the mons pubis, the front of the scrotum or labium majus, and the upper medial thigh."
+         },
+         {
+          "type": "note",
+          "label": "Diagram",
+          "text": "Draw the canal in section with the four walls, both rings and the inferior epigastric vessels labelled. A clear labelled diagram earns marks quickly."
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "label": "4",
+     "text": "(a) Concerning the femoral triangle: (i) list its boundaries (ii) list its contents from lateral to medial. (b) Describe the femoral canal and its clinical importance.",
+     "marks": 10,
+     "topic": "Lower limb",
+     "answerSource": "written",
+     "parts": [
+      {
+       "label": "(a)",
+       "title": "Femoral triangle",
+       "marks": 6,
+       "parts": [
+        {
+         "label": "(i)",
+         "title": "Boundaries",
+         "marks": 3
+        },
+        {
+         "label": "(ii)",
+         "title": "Contents from lateral to medial",
+         "marks": 3
+        }
+       ]
+      },
+      {
+       "label": "(b)",
+       "title": "Femoral canal and its clinical importance",
+       "marks": 4
+      }
+     ],
+     "answer": {
+      "intro": "The femoral triangle is a hollow on the front of the upper thigh, just below the inguinal ligament, through which the main vessels and nerve of the lower limb enter the thigh.",
+      "sections": [
+       {
+        "heading": "(a)(i) Boundaries",
+        "part": "(a)(i)",
+        "marks": 3,
+        "body": [
+         {
+          "type": "list",
+          "ordered": false,
+          "items": [
+           "**Base (superiorly):** the inguinal ligament.",
+           "**Lateral border:** the medial border of sartorius.",
+           "**Medial border:** the medial border of adductor longus.",
+           "**Apex:** where sartorius crosses adductor longus; it continues down as the adductor canal.",
+           "**Roof:** skin, superficial fascia with the great saphenous vein and superficial inguinal lymph nodes, and the fascia lata with its saphenous opening.",
+           "**Floor, from lateral to medial:** iliacus, psoas major, pectineus and adductor longus."
+          ]
+         }
+        ]
+       },
+       {
+        "heading": "(a)(ii) Contents from lateral to medial",
+        "part": "(a)(ii)",
+        "marks": 3,
+        "body": [
+         {
+          "type": "list",
+          "ordered": true,
+          "items": [
+           "**Femoral nerve,** lying outside the femoral sheath, in the groove between iliacus and psoas.",
+           "**Femoral artery,** in the lateral compartment of the sheath, giving off the profunda femoris about 4 cm below the inguinal ligament.",
+           "**Femoral vein,** in the intermediate compartment, receiving the great saphenous vein through the saphenous opening.",
+           "**Femoral canal,** the medial compartment, with lymphatics and a deep inguinal lymph node."
+          ]
+         },
+         {
+          "type": "note",
+          "label": "Memory aid",
+          "text": "NAVEL from lateral to medial: nerve, artery, vein, empty space (the canal), lymphatics."
+         }
+        ]
+       },
+       {
+        "heading": "(b) Femoral canal and its clinical importance",
+        "part": "(b)",
+        "marks": 4,
+        "body": [
+         {
+          "type": "p",
+          "text": "The femoral canal is the small medial compartment of the femoral sheath, about 1.25 cm long. It contains fat, lymph vessels and usually one deep inguinal lymph node (the node of Cloquet). It gives the femoral vein room to widen when venous return rises, and it carries lymph from the lower limb up into the abdomen."
+         },
+         {
+          "type": "p",
+          "text": "Its upper opening is the **femoral ring**, bounded in front by the inguinal ligament, behind by the pectineal ligament, medially by the lacunar ligament and laterally by the femoral vein."
+         },
+         {
+          "type": "list",
+          "ordered": false,
+          "items": [
+           "**Femoral hernia:** abdominal contents can push through the femoral ring into the canal and appear at the saphenous opening. It is commoner in women because of their wider pelvis.",
+           "**Position:** a femoral hernia lies below and lateral to the pubic tubercle, while an inguinal hernia lies above and medial to it.",
+           "**Strangulation:** the sharp, rigid lacunar ligament makes the neck narrow, so femoral hernias strangulate more often and are repaired early.",
+           "**Surgery:** an abnormal obturator artery may run beside the lacunar ligament and can bleed if that ligament is cut during repair."
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

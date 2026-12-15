@@ -291,6 +291,7 @@ app.use("/api/usmle", tutorRoutes.createUsmleTutorRouter());
 app.use("/api/usmle", require("./routes/usmleRoutes").createDefaultUsmleRouter());
 app.use("/api/billing", require("./routes/billingRoutes").createDefaultBillingRouter());
 app.use("/api/support", require("./routes/supportRoutes").createDefaultSupportRouter());
+app.use("/api/essays", require("./routes/essayRoutes").createDefaultEssayRouter());
 
 app.use("/api/leaderboard", createDefaultLeaderboardRouter());
 
