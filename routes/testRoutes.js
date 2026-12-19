@@ -14,6 +14,9 @@ const MAX_ANSWERS = 2000;
 const MAX_MISTAKE_QUESTIONS = 100;
 const RESUME_AFTER_TIMEOUT_MS = 6 * 60 * 60 * 1000; // offer to submit timed-out tests for 6 hours
 const NO_COUNT_MODES = ["retry", "mistakes", "review", "challenge"]; // never counts for the leaderboard
+const TUTOR_DURATION_SECONDS = SESSION_LIFETIME_MS / 1000; // Tutor mode has no timer: the session's lifetime
+const MAX_TIME_TAKEN = 86400;
+const isTutor = (session) => session?.study === "tutor";
 
 const isObjectId = (value) =>
   typeof value === "string" && /^[a-fA-F0-9]{24}$/.test(value);
@@ -68,8 +71,34 @@ function validateAnswers(session, answers) {
   return selected;
 }
 
+// Tutor mode: answers already checked (and so revealed) stay as they were when checked.
+function lockedAnswers(session) {
+  const locked = new Map();
+  if (!isTutor(session)) return locked;
+  const checked = new Set((session.checked || []).map(String));
+  for (const a of session.progress?.answers || []) {
+    if (checked.has(String(a.questionId)) && a.selectedAnswer != null) locked.set(String(a.questionId), a.selectedAnswer);
+  }
+  return locked;
+}
+function applyLocks(session, selected) {
+  for (const [id, answer] of lockedAnswers(session)) selected.set(id, answer);
+  return selected;
+}
+
+// What Tutor mode shows once a question is checked.
+function revealed(q, selectedAnswer) {
+  return {
+    questionId: String(q.questionId),
+    selectedAnswer,
+    correctAnswer: q.correctAnswer,
+    explanation: q.explanation,
+    isCorrect: selectedAnswer !== null && selectedAnswer === q.correctAnswer,
+  };
+}
+
 function gradeSession(session, answers) {
-  const selected = validateAnswers(session, answers);
+  const selected = applyLocks(session, validateAnswers(session, answers));
   const graded = session.questions.map((q) => {
     const selectedAnswer = selected.get(String(q.questionId)) ?? null;
     return {
@@ -157,6 +186,7 @@ function createTestRouter(deps) {
     try {
       const { subjectId, topicId, retryOf } = req.body || {};
       const requestedMode = req.body?.mode;
+      const study = req.body?.study === "tutor" ? "tutor" : "blind";
       const user = await User.findById(req.userId);
       if (!user) throw httpError(404, "User not found");
 
@@ -227,7 +257,10 @@ function createTestRouter(deps) {
         subjectId: subject._id,
         topicId: topic ? topic._id : null,
         mode,
-        duration: Number(subject.duration) > 0 ? Number(subject.duration) : DEFAULT_DURATION_SECONDS,
+        study,
+        duration: study === "tutor"
+          ? TUTOR_DURATION_SECONDS
+          : Number(subject.duration) > 0 ? Number(subject.duration) : DEFAULT_DURATION_SECONDS,
         startedAt,
         expiresAt: new Date(startedAt.getTime() + SESSION_LIFETIME_MS),
         questions: await sessionQuestions(chosen, { QuestionImage, random }),
@@ -236,6 +269,7 @@ function createTestRouter(deps) {
       res.status(201).json({
         sessionId: String(session._id),
         mode,
+        study,
         subjectId: String(subject._id),
         topicId: topic ? String(topic._id) : null,
         duration: session.duration,
@@ -277,6 +311,7 @@ function createTestRouter(deps) {
         active: {
           sessionId: String(session._id),
           mode: session.mode,
+          study: isTutor(session) ? "tutor" : "blind",
           subjectId: String(session.subjectId),
           topicId: session.topicId ? String(session.topicId) : null,
           subjectName: subject?.name || "",
@@ -380,9 +415,13 @@ function createTestRouter(deps) {
       const session = await TestSession.findOne({ _id: sessionId, userId: req.userId });
       if (!session) throw httpError(404, "This test has expired. Please start it again.");
       if (session.submittedAt) throw httpError(409, "This test has already been submitted.");
+      const locked = lockedAnswers(session);
       res.json({
         sessionId: String(session._id),
         mode: session.mode,
+        study: isTutor(session) ? "tutor" : "blind",
+        // Tutor mode: questions already checked come back with their answer and explanation.
+        revealed: session.questions.filter((q) => locked.has(String(q.questionId))).map((q) => revealed(q, locked.get(String(q.questionId)))),
         subjectId: String(session.subjectId),
         topicId: session.topicId ? String(session.topicId) : null,
         duration: session.duration,
@@ -409,7 +448,7 @@ function createTestRouter(deps) {
       const session = await TestSession.findOne({ _id: sessionId, userId: req.userId });
       if (!session) throw httpError(404, "This test has expired.");
       if (session.submittedAt) throw httpError(409, "This test has already been submitted.");
-      const selected = validateAnswers(session, req.body?.answers ?? []);
+      const selected = applyLocks(session, validateAnswers(session, req.body?.answers ?? []));
       const inSession = new Set(session.questions.map((q) => String(q.questionId)));
       const flagged = (Array.isArray(req.body?.flagged) ? req.body.flagged : []).filter((id) => isObjectId(id) && inSession.has(id));
       const index = Math.min(Math.max(parseInt(req.body?.index, 10) || 0, 0), Math.max(session.questions.length - 1, 0));
@@ -431,6 +470,49 @@ function createTestRouter(deps) {
       if (error.status) return res.status(error.status).json({ message: error.message });
       console.error("Save progress error:", error);
       res.status(500).json({ message: "Couldn't save your progress" });
+    }
+  });
+
+  // Tutor mode: mark one answer now and show the explanation. Once checked, that answer is locked.
+  router.post("/:sessionId/check", async (req, res) => {
+    try {
+      const { sessionId } = req.params;
+      const questionId = String(req.body?.questionId || "");
+      const answer = req.body?.selectedAnswer;
+      if (!isObjectId(sessionId)) throw httpError(400, "Invalid test session");
+      if (!isObjectId(questionId)) throw httpError(400, "Invalid question");
+      const session = await TestSession.findOne({ _id: sessionId, userId: req.userId });
+      if (!session) throw httpError(404, "This test has expired. Please start it again.");
+      if (session.submittedAt) throw httpError(409, "This test has already been submitted.");
+      if (!isTutor(session)) throw httpError(400, "Answers are shown at the end of this test.");
+      const q = session.questions.find((x) => String(x.questionId) === questionId);
+      if (!q) throw httpError(400, "That question is not in this test.");
+
+      // Already checked: the first answer stands.
+      const locked = lockedAnswers(session);
+      if (locked.has(questionId)) return res.json(revealed(q, locked.get(questionId)));
+
+      if (typeof answer !== "string" || !q.options.includes(answer)) throw httpError(400, "Pick one of the options first.");
+      const answers = (session.progress?.answers || [])
+        .filter((a) => String(a.questionId) !== questionId)
+        .map((a) => ({ questionId: a.questionId, selectedAnswer: a.selectedAnswer }));
+      answers.push({ questionId: q.questionId, selectedAnswer: answer });
+      const saved = await TestSession.updateOne(
+        { _id: sessionId, userId: req.userId, submittedAt: null, checked: { $ne: q.questionId } },
+        { $set: { "progress.answers": answers, "progress.savedAt": now() }, $push: { checked: q.questionId } },
+      );
+      if (!saved?.modifiedCount && !saved?.nModified) {
+        // Checked at the same moment in another tab: show what was saved.
+        const latest = await TestSession.findOne({ _id: sessionId, userId: req.userId });
+        const again = lockedAnswers(latest || session);
+        if (again.has(questionId)) return res.json(revealed(q, again.get(questionId)));
+        throw httpError(409, "This test has already been submitted.");
+      }
+      res.json(revealed(q, answer));
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ message: error.message });
+      console.error("Check answer error:", error);
+      res.status(500).json({ message: "Couldn't check that answer" });
     }
   });
 
@@ -480,7 +562,7 @@ function createTestRouter(deps) {
 
       const submittedAt = now();
       const elapsed = Math.round((submittedAt - new Date(session.startedAt)) / 1000);
-      const timeTaken = Math.max(0, Math.min(elapsed, session.duration + TIME_GRACE_SECONDS));
+      const timeTaken = Math.max(0, Math.min(elapsed, isTutor(session) ? MAX_TIME_TAKEN : session.duration + TIME_GRACE_SECONDS, MAX_TIME_TAKEN));
 
       // Claim the session atomically so two simultaneous submits can't both save a result.
       const claimed = await TestSession.findOneAndUpdate(
@@ -507,14 +589,14 @@ function createTestRouter(deps) {
       let unlockedBadges = [];
       let previous = null;
       if (!stopped && !NO_COUNT_MODES.includes(session.mode) && typeof TestResult.findOne === "function") {
-        // The student's previous attempt at the same test, for "+N points on your last try".
+        // The student's previous attempt at the same test in the same mode (Tutor or Blind), for "+N points on your last try".
         try {
-          const last = await TestResult.findOne({
-            userId: req.userId,
-            subjectId: session.subjectId,
-            topicId: session.topicId || null,
-            mode: session.mode,
-          }).sort({ createdAt: -1 }).select("score total createdAt");
+          const same = { userId: req.userId, subjectId: session.subjectId, topicId: session.topicId || null, mode: session.mode };
+          const latest = (query) => TestResult.findOne(query).sort({ createdAt: -1 }).select("score total createdAt study");
+          let last = await latest(same);
+          if (last && (last.study === "tutor") !== isTutor(session)) {
+            last = await latest({ ...same, study: isTutor(session) ? "tutor" : { $ne: "tutor" } });
+          }
           if (last) previous = { score: last.score, total: last.total, at: last.createdAt };
         } catch (error) {
           console.error("Previous attempt lookup failed:", error);
@@ -530,6 +612,7 @@ function createTestRouter(deps) {
             total,
             timeTaken,
             mode: session.mode,
+            study: isTutor(session) ? "tutor" : "blind",
             sessionId: session._id,
             submittedAt,
             answers: graded,
@@ -564,6 +647,7 @@ function createTestRouter(deps) {
         submittedAt,
         unlockedBadges,
         previous,
+        study: isTutor(session) ? "tutor" : "blind",
         review: reviewPayload(graded),
       });
     } catch (error) {

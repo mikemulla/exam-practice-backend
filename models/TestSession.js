@@ -26,6 +26,10 @@ const testSessionSchema = new mongoose.Schema(
     // Set when the student is answering a classmate's challenge (same questions, same order).
     challengeId: { type: mongoose.Schema.Types.ObjectId, ref: "Challenge", default: null },
     duration: { type: Number, required: true }, // seconds allowed for the test
+    // "blind": answers at the end (timed). "tutor": no timer; each answer is checked as you go and then locked.
+    study: { type: String, enum: ["blind", "tutor"], default: "blind" },
+    // Tutor mode: questions whose answer was revealed. Their saved answer can't change any more.
+    checked: { type: [mongoose.Schema.Types.ObjectId], default: [] },
     questions: { type: [sessionQuestionSchema], default: [] },
     startedAt: { type: Date, required: true, default: Date.now },
     // Sessions are deleted automatically one day after they start.

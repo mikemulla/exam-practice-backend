@@ -81,8 +81,9 @@ function createChallengeRouter({
         return res.json(summary(existing));
       }
       const result = await TestResult.findOne({ _id: resultId, userId: req.userId })
-        .select("+answers subjectId topicId mode score total sessionId");
+        .select("+answers subjectId topicId mode study score total sessionId");
       if (!result) throw httpError(404, "That result was not found.");
+      if (result.study === "tutor") throw httpError(400, "Challenges use Blind mode, so a Tutor mode score can't be sent. Take the test in Blind mode, then challenge a classmate.");
       if (!CHALLENGE_MODES.includes(result.mode)) throw httpError(400, "Only topic, subject and random tests can be sent as a challenge.");
       if (!result.answers?.length) throw httpError(400, "This older test can't be sent as a challenge. Take a new test first.");
       if (result.answers.length > MAX_QUESTIONS) throw httpError(400, `Challenges work with tests of up to ${MAX_QUESTIONS} questions.`);

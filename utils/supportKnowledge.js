@@ -15,6 +15,12 @@ PRACTICE
 - Subjects page: pick a subject, then a topic, then start a test. Quick reviews are short revision notes for a topic.
 - After a test, the results page shows the score and every answer with its explanation. For missed questions there is an AI tutor that walks through the mistake.
 - Review page: questions you got wrong come back on a spaced schedule ("Due today"). You can also practise all your mistakes.
+- Blind and Tutor mode: a switch at the top of every subject page ("How do you want to practise?") and of the Review page. Bambo remembers the choice on that device; everyone starts on Blind.
+  - Blind: the subject's timer runs, answers and explanations show at the end. Only Blind tests count on the leaderboard.
+  - Tutor: no timer. Pick an option, tap "Check answer", and Bambo shows whether it's right and the explanation straight away; then "Next question". A checked answer is locked and can't be changed. Tutor scores are saved to Results, stats and Review like any test, but never count on the leaderboard. Tutor results can't be sent as a friend challenge.
+  - Every practice test can run in Tutor: topic tests, the full subject test, random mix, Review (due today) and Fix your mistakes. Friend challenges always run in Blind.
+  - After a Tutor test, the results page has "Take it in Blind for the leaderboard" to take the same test again with the timer.
+  - An unfinished Tutor test can be picked up from the dashboard the same day, with the checked answers still shown.
 - Report a wrong question: during or after a test, use "Report a problem" on that question, choose a reason and send. The Bambo team checks reports.
 - Request a subject: if a subject is missing, use the "Request a subject" page.
 - Challenges: students can challenge friends to the same test with a link.

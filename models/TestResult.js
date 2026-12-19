@@ -41,6 +41,8 @@ const testResultSchema = new mongoose.Schema(
       enum: ["subject", "topic", "random", "retry", "mistakes", "review", "challenge"],
       default: "subject",
     },
+    // "tutor" results are practice: saved like any result, but never on the leaderboard.
+    study: { type: String, enum: ["blind", "tutor"], default: "blind" },
     submissionId: { type: String },
     sessionId: { type: mongoose.Schema.Types.ObjectId, ref: "TestSession", default: null },
     submittedAt: { type: Date },

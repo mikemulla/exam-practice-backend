@@ -331,3 +331,11 @@ test('Bo knows when a class has no subjects yet and whether the course rep card 
   assert.match(p, /Class Rep badge/);
   assert.match(systemPrompt('Tolu', { context: tolu }), /Subjects on Bambo for their class: 5/);
 });
+
+test('Bo knows about Blind and Tutor mode', () => {
+  const { systemPrompt } = require('../utils/supportKnowledge');
+  const p = systemPrompt('Ada');
+  assert.match(p, /Blind and Tutor mode/);
+  assert.match(p, /Check answer/);
+  assert.match(p, /never count on the leaderboard/);
+});
