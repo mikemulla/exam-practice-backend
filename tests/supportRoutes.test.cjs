@@ -264,7 +264,10 @@ test('the OpenAI call: sends the rules and history, reads the JSON reply', async
   process.env.CLERKING_DAILY_CASES = '3';
   assert.match(systemPrompt('Ada'), /Clerk a patient: 3 new cases a day/, 'follows the server setting');
   delete process.env.CLERKING_DAILY_CASES;
-  assert.match(systemPrompt('Ada', { ads: true }), /₦1,000 for 30 days/, 'with BAMBO_ADS=on Bo knows about ads');
+  assert.match(systemPrompt('Ada', { ads: true, payments: true }), /₦1,000 for 30 days/, 'with BAMBO_ADS=on and Paystack set, Bo knows about the ad-free option');
+  const soon = systemPrompt('Ada', { ads: true, payments: false });
+  assert.match(soon, /see a few ads/, 'ads on without Paystack: Bo knows there are ads');
+  assert.doesNotMatch(soon, /₦1,000/, 'but never asks anyone to pay');
   assert.doesNotMatch(body.messages[0].content, /NBME|UWorld|First Aid/);
   assert.deepEqual(body.messages.slice(1).map((m) => m.role), ['user', 'assistant', 'user']);
   assert.match(body.messages[2].content, /Bambo team wrote/);
