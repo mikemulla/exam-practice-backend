@@ -2,8 +2,9 @@ const crypto = require("crypto");
 
 // Invite links: each student gets a short code such as ADA42 (bamboapp.me/join/ADA42).
 // When a student who signed up with someone's code finishes their first test, both get
-// INVITE_BONUS extra AI tutor questions. The inviter is rewarded for at most INVITER_CAP friends.
-const INVITE_BONUS = 20;
+// INVITE_BONUS bonus AI credits. The inviter is rewarded for at most INVITER_CAP friends.
+// (Was 20 until December 2026; credits already earned stay.)
+const INVITE_BONUS = 3;
 const INVITER_CAP = 25;
 const RECRUITER_AT = 3;
 const RECRUITER_BADGE = {

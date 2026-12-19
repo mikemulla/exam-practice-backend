@@ -257,8 +257,9 @@ test('the OpenAI call: sends the rules and history, reads the JSON reply', async
   assert.match(body.messages[0].content, /first name: Ada/);
   assert.doesNotMatch(body.messages[0].content, /₦1,000/, 'ads are switched off, so Bo does not offer the ad-free option');
   assert.match(body.messages[0].content, /no ads on Bambo at the moment/);
-  assert.match(body.messages[0].content, /AI tutor .*: 20 questions a day/);
-  assert.match(body.messages[0].content, /you both get 20 bonus tutor questions/);
+  assert.match(body.messages[0].content, /5 free AI credits a day/);
+  assert.match(body.messages[0].content, /you both get 3 bonus credits/);
+  assert.match(body.messages[0].content, /no way to buy AI credits yet/, 'payments not live in this test');
   assert.match(body.messages[0].content, /Clerk a patient: 2 new cases a day/);
   assert.match(body.messages[0].content, /Never say a feature is unlimited/);
   process.env.CLERKING_DAILY_CASES = '3';
@@ -273,6 +274,7 @@ test('the OpenAI call: sends the rules and history, reads the JSON reply', async
   assert.doesNotMatch(systemPrompt('Ada', { ads: true }), /₦1,000/, 'a Paystack test key is not live: Bo still says payments are coming');
   process.env.PAYSTACK_SECRET_KEY = 'sk_live_' + 'z'.repeat(20);
   assert.match(systemPrompt('Ada', { ads: true }), /₦1,000 for 30 days/, 'the live key opens it');
+  assert.match(systemPrompt('Ada', { ads: true }), /50 credits for ₦500, or 150 credits for ₦1,000/, 'and Bo knows the credit packs');
   if (savedKey === undefined) delete process.env.PAYSTACK_SECRET_KEY; else process.env.PAYSTACK_SECRET_KEY = savedKey;
   assert.doesNotMatch(body.messages[0].content, /NBME|UWorld|First Aid/);
   assert.deepEqual(body.messages.slice(1).map((m) => m.role), ['user', 'assistant', 'user']);

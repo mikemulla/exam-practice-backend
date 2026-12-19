@@ -84,15 +84,15 @@ test('the invite reward is paid once, to both students, after the first test', a
   ]);
   const Badge = collection();
   const first = await rewardInvite({ User, Badge }, oid(2));
-  assert.deepEqual(first, { amount: 20, inviterName: 'Ada' });
-  assert.equal(User.docs[0].tutorBonus, 20);
-  assert.equal(User.docs[1].tutorBonus, 20);
+  assert.deepEqual(first, { amount: 3, inviterName: 'Ada' });
+  assert.equal(User.docs[0].tutorBonus, 3);
+  assert.equal(User.docs[1].tutorBonus, 3);
   assert.equal(await rewardInvite({ User, Badge }, oid(2)), null, 'second test pays nothing');
   assert.equal(await rewardInvite({ User, Badge }, oid(3)), null, 'students without an invite get nothing');
-  assert.equal(User.docs[0].tutorBonus, 20);
+  assert.equal(User.docs[0].tutorBonus, 3);
   assert.equal(Badge.docs.length, 0);
   for (const n of [4, 5]) { User.docs.push({ _id: oid(n), fullName: 'Friend ' + n, tutorBonus: 0, invitedBy: oid(1), inviteRewardedAt: null }); await rewardInvite({ User, Badge }, oid(n)); }
-  assert.equal(User.docs[0].tutorBonus, 60);
+  assert.equal(User.docs[0].tutorBonus, 9);
   assert.equal(Badge.docs[0].key, 'recruiter', 'third friend earns the Recruiter badge');
 });
 
@@ -101,10 +101,10 @@ test('bonus questions are used after the daily allowance, and refunded if the tu
   const model = { async findOneAndUpdate(filter) { const n = counters.get(filter._id) || 0; if (n >= filter.count.$lt) return null; counters.set(filter._id, n + 1); return { count: n + 1 }; } };
   const users = collection([{ _id: 'u1', tutorBonus: 1 }]);
   const day = new Date('2026-12-09T12:00:00Z');
-  for (let i = 0; i < 20; i++) await reserveTutorQuota('u1', new Date(day.getTime() + i * 60000), model, users);
-  await reserveTutorQuota('u1', new Date(day.getTime() + 21 * 60000), model, users); // the 21st uses the bonus
+  for (let i = 0; i < 5; i++) await reserveTutorQuota('u1', new Date(day.getTime() + i * 60000), model, users); // 5 free a day
+  await reserveTutorQuota('u1', new Date(day.getTime() + 21 * 60000), model, users); // the 6th uses the bonus
   assert.equal(users.docs[0].tutorBonus, 0);
-  await assert.rejects(reserveTutorQuota('u1', new Date(day.getTime() + 22 * 60000), model, users), e => e.status === 429 && e.reason === 'daily_limit');
+  await assert.rejects(reserveTutorQuota('u1', new Date(day.getTime() + 22 * 60000), model, users), e => e.status === 429 && e.reason === 'daily_limit' && /5 free AI credits/.test(e.message) && /AI credits page/.test(e.message) && /you both get 3/.test(e.message));
   // Bonus spent, then the shared minute limit is full: the bonus comes back.
   users.docs[0].tutorBonus = 1;
   const busy = new Date(day.getTime() + 30 * 60000);
@@ -189,7 +189,7 @@ test('a challenge sends the same questions, hides the score, and shows a head-to
   const graded = qs.map(q => ({ questionId: q._id, correctAnswer: q.correctAnswer, selectedAnswer: q.correctAnswer }));
   const extra = await f.afterResult({ userId: chidi, session, resultId: oid(810), score: 4, total: 4, graded, at: new Date() });
   assert.deepEqual(extra.challenge, { code });
-  assert.deepEqual(extra.inviteReward, { amount: 20, inviterName: 'Ada' });
+  assert.deepEqual(extra.inviteReward, { amount: 3, inviterName: 'Ada' });
   await f.afterResult({ userId: chidi, session, resultId: oid(810), score: 4, total: 4, graded, at: new Date() });
   assert.equal(f.Challenge.docs[0].attempts.length, 1, 'one attempt per student');
   await new Promise(r => setImmediate(r));
@@ -283,7 +283,7 @@ test('admin growth numbers and changing a bonus', async t => {
   assert.equal(body.totals.challengesSent30, 1);
   assert.equal(body.totals.challengeAttempts30, 1);
   assert.equal(body.totals.bonusOutstanding, 60);
-  assert.deepEqual(body.inviters.map(i => [i.name, i.joined, i.firstTest, i.bonusEarned]), [['Ada Obi', 2, 1, 20]]);
+  assert.deepEqual(body.inviters.map(i => [i.name, i.joined, i.firstTest, i.bonusEarned]), [['Ada Obi', 2, 1, 3]]);
   assert.equal(body.recent[0].inviterName, 'Ada Obi');
   assert.deepEqual(body.days[0], { day: '2026-12-09', sent: 1, taken: 1 });
   assert.equal(body.topChallenges[0].bestTaker, 'Chidi O.');

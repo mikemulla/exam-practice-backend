@@ -38,7 +38,11 @@ function model() {
     },
     findById: (id) => chain(docs.find((d) => same(d._id, id)) || null),
     async create(o) { const d = { _id: (++n).toString(16).padStart(24, '0'), status: 'pending', currency: 'NGN', periodDays: 30, createdAt: new Date(), grantedUntil: null, ...o }; docs.push(d); return d; },
-    async updateOne(f, u) { const d = docs.find((x) => matches(x, f)); if (d) Object.assign(d, u.$set); return { modifiedCount: d ? 1 : 0 }; },
+    async updateOne(f, u) {
+      const d = docs.find((x) => matches(x, f));
+      if (d) { Object.assign(d, u.$set); for (const [k, v] of Object.entries(u.$inc || {})) d[k] = (d[k] || 0) + v; }
+      return { modifiedCount: d ? 1 : 0 };
+    },
     findOneAndUpdate(f, u) { const d = docs.find((x) => matches(x, f)); if (d) Object.assign(d, u.$set); return chain(d ? { ...d } : null); },
   };
 }
@@ -49,7 +53,7 @@ const ADA = 'a'.repeat(24);
 const TOLU = 'b'.repeat(24);
 const CHI = 'c'.repeat(24);
 
-async function setup(t, { withKey = true, key = SECRET, testers = [], webhookSecret = '' } = {}) {
+async function setup(t, { withKey = true, key = SECRET, testers = [], webhookSecret = '', allowance = async (_id, bonus) => ({ leftToday: 5, dailyLimit: 5, bonus }) } = {}) {
   const logs = [];
   const Payment = model();
   const User = model();
@@ -67,7 +71,7 @@ async function setup(t, { withKey = true, key = SECRET, testers = [], webhookSec
   app.use(express.json({ verify: (req, _res, buf) => { if (req.originalUrl.startsWith('/api/billing/')) req.rawBody = buf; } }));
   app.use('/api/billing', createBillingRouter({
     Payment, User, authenticate, authenticateAdmin, appUrl: 'https://www.bamboapp.me', now: () => clock,
-    secretKey: withKey ? key : '', paystack: withKey ? paystack : null, testers, webhookSecret, log: (...a) => logs.push(a.join(' ')),
+    secretKey: withKey ? key : '', paystack: withKey ? paystack : null, testers, webhookSecret, log: (...a) => logs.push(a.join(' ')), allowance,
   }));
   const server = app.listen(0);
   t.after(() => server.close());
@@ -81,7 +85,7 @@ async function setup(t, { withKey = true, key = SECRET, testers = [], webhookSec
     return { status: r.status, body: json };
   }
   const paid = (ref, extra = {}) => ({ status: 'success', reference: ref, amount: 100000, currency: 'NGN', channel: 'card', paid_at: clock.toISOString(), ...extra });
-  return { call, Payment, remote, paystackCalls, paid, logs, tick: (ms) => { clock = new Date(clock.getTime() + ms); }, now: () => clock };
+  return { call, Payment, User, remote, paystackCalls, paid, logs, tick: (ms) => { clock = new Date(clock.getTime() + ms); }, now: () => clock };
 }
 const sign = (raw, key = SECRET) => crypto.createHmac('sha512', key).update(raw).digest('hex');
 
@@ -286,4 +290,68 @@ test('test payments stop removing ads once the live key is in', async (t) => {
   live.remote.set(ref, live.paid(ref));
   const ok = await live.call('POST', '/ad-free/verify', { reference: ref });
   assert.equal(new Date(ok.body.adFreeUntil).toISOString(), '2027-01-13T10:00:00.000Z');
+});
+
+test('AI credit packs: 50 for ₦500 and 150 for ₦1,000, added to bonus credits exactly once', async (t) => {
+  const f = await setup(t);
+  const c = (await f.call('GET', '/credits')).body;
+  assert.deepEqual(c.packs.map((p) => [p.id, p.credits, p.naira]), [['c50', 50, 500], ['c150', 150, 1000]]);
+  assert.equal(c.payments, true);
+  assert.deepEqual(c.credits, { leftToday: 5, dailyLimit: 5, bonus: 0, left: 5 });
+
+  assert.equal((await f.call('POST', '/credits/start', { pack: 'c9999' })).status, 400);
+  const start = await f.call('POST', '/credits/start', { pack: 'c150' });
+  assert.equal(start.status, 201);
+  const ref = start.body.reference;
+  assert.match(ref, /^BMB-CR-/);
+  const [, init] = f.paystackCalls.at(-1);
+  assert.equal(init.amount, 100000);
+  assert.equal(init.callback_url, 'https://www.bamboapp.me/credits');
+  assert.equal(init.metadata.purpose, 'ai_credits');
+  assert.equal(init.metadata.credits, 150);
+  const doc = f.Payment.docs.find((p) => p.reference === ref);
+  assert.equal(doc.purpose, 'ai_credits');
+  assert.equal(doc.credits, 150);
+
+  // back from Paystack before paying: nothing yet
+  assert.equal((await f.call('POST', '/credits/verify', { reference: ref })).body.payment.status, 'pending');
+  assert.equal(f.User.docs[0].tutorBonus, undefined);
+
+  // paid: the return page, then the webhook, then the return page again: 150 credits, once
+  f.remote.set(ref, f.paid(ref));
+  const ok = (await f.call('POST', '/credits/verify', { reference: ref })).body;
+  assert.equal(ok.payment.status, 'success');
+  assert.equal(ok.payment.credits, 150);
+  assert.equal(ok.credits.bonus, 150);
+  assert.equal(ok.credits.left, 155);
+  const event = JSON.stringify({ event: 'charge.success', data: f.paid(ref) });
+  assert.equal((await f.call('POST', '/paystack/webhook', event, null, { 'x-paystack-signature': sign(event) })).status, 200);
+  await f.call('POST', '/credits/verify', { reference: ref });
+  assert.equal(f.User.docs[0].tutorBonus, 150);
+
+  // a webhook alone (the student closed the tab) also adds them
+  const ref2 = (await f.call('POST', '/credits/start', { pack: 'c50' })).body.reference;
+  const ev2 = JSON.stringify({ event: 'charge.success', data: { ...f.paid(ref2), amount: 50000 } });
+  await f.call('POST', '/paystack/webhook', ev2, null, { 'x-paystack-signature': sign(ev2) });
+  assert.equal(f.User.docs[0].tutorBonus, 200);
+  // paying less than the pack price adds nothing
+  const ref3 = (await f.call('POST', '/credits/start', { pack: 'c150' })).body.reference;
+  f.remote.set(ref3, f.paid(ref3, { amount: 50000 }));
+  assert.equal((await f.call('POST', '/credits/verify', { reference: ref3 })).body.payment.status, 'failed');
+  assert.equal(f.User.docs[0].tutorBonus, 200);
+
+  // buying credits doesn't make anyone ad-free
+  assert.equal((await f.call('GET', '/me')).body.adFree, false);
+  const a = (await f.call('GET', '/admin/payments', undefined, 'admin')).body;
+  assert.equal(a.totals.creditsSold, 200);
+  assert.equal(a.totals.revenueNaira, 1500);
+  assert.equal(a.totals.activeAdFree, 0);
+  assert.equal(a.list.find((p) => p.reference === ref).purpose, 'ai_credits');
+  assert.equal(a.list.find((p) => p.reference === ref).credits, 150);
+
+  // test mode: only testers can buy
+  const trial = await setup(t, { key: TEST_KEY, testers: ['ada@example.com'] });
+  assert.equal((await trial.call('GET', '/credits', undefined, CHI)).body.payments, false);
+  assert.equal((await trial.call('POST', '/credits/start', { pack: 'c50' }, CHI)).status, 503);
+  assert.equal((await trial.call('POST', '/credits/start', { pack: 'c50' })).status, 201);
 });

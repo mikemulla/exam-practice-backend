@@ -1,7 +1,10 @@
 const crypto = require("crypto");
 const express = require("express");
 
-// Paid features. Today: ₦1,000 for 30 days without ads, paid on Paystack's own page.
+// Paid features, paid on Paystack's own page:
+//  - ad-free: ₦1,000 for 30 days without ads
+//  - AI credits: packs added to the student's bonus credits (User.tutorBonus), which never expire and are
+//    used by the AI tutor and Bo on essays once the free daily credits run out (utils/tutorQuota.js).
 // The secret key lives only in the server's environment (PAYSTACK_SECRET_KEY), never in the app.
 //
 // Test mode: while PAYSTACK_SECRET_KEY is a test key (sk_test_…), only the emails listed in
@@ -17,6 +20,10 @@ const express = require("express");
 const PRICE_NAIRA = 1000;
 const PERIOD_DAYS = 30;
 const DAY_MS = 86400000;
+const CREDIT_PACKS = [
+  { id: "c50", credits: 50, naira: 500 },
+  { id: "c150", credits: 150, naira: 1000, best: true },
+];
 
 function httpError(status, message, extra = {}) {
   const e = new Error(message);
@@ -57,7 +64,7 @@ function createPaystack({ secretKey, fetchImpl = globalThis.fetch }) {
 function createBillingRouter({
   Payment, User = null, authenticate, authenticateAdmin, paystack = null, secretKey = "",
   appUrl = "https://www.bamboapp.me", now = () => new Date(), price = PRICE_NAIRA, periodDays = PERIOD_DAYS, testers = [],
-  webhookSecret = "", log = (...a) => console.warn(...a),
+  webhookSecret = "", log = (...a) => console.warn(...a), packs = CREDIT_PACKS, allowance = null,
 }) {
   const router = express.Router();
   const enabled = () => Boolean(paystack && secretKey);
@@ -76,10 +83,24 @@ function createBillingRouter({
 
   // Once the live key is in, test payments (no real money) no longer remove ads.
   async function adFreeUntil(userId) {
-    const filter = testMode ? { user: userId, status: "success" } : { user: userId, status: "success", mode: { $ne: "test" } };
+    const filter = { user: userId, status: "success", purpose: { $ne: "ai_credits" } };
+    if (!testMode) filter.mode = { $ne: "test" };
     const p = await Payment.findOne(filter).sort({ grantedUntil: -1 }).select("grantedUntil").lean();
     return p?.grantedUntil && new Date(p.grantedUntil) > now() ? new Date(p.grantedUntil) : null;
   }
+  // The student's AI credits: free ones left today (reset daily) and bonus ones (bought or from invites).
+  async function creditStatus(userId) {
+    const user = User ? await User.findById(userId).select("email tutorBonus").lean() : null;
+    const bonus = Math.max(0, Number(user?.tutorBonus || 0));
+    const a = allowance ? await allowance(userId, bonus) : { leftToday: 0, dailyLimit: 0, bonus };
+    const payments = await canPay(userId, user?.email || "");
+    return {
+      packs: packs.map((p) => ({ ...p })),
+      payments, testMode: payments && testMode,
+      credits: { leftToday: a.leftToday, dailyLimit: a.dailyLimit, bonus: a.bonus, left: a.leftToday + a.bonus },
+    };
+  }
+
   async function status(userId) {
     const until = await adFreeUntil(userId);
     const payments = await canPay(userId);
@@ -102,11 +123,22 @@ function createBillingRouter({
       await Payment.updateOne({ reference, status: { $ne: "success" } }, { $set: { status: "failed", failReason: "Amount or currency didn't match." } });
       return null;
     }
+    const paidAt = data.paid_at ? new Date(data.paid_at) : now();
+    if (pay.purpose === "ai_credits") {
+      // Only the call that marks it paid adds the credits, so the webhook and the return page can't both add them.
+      const done = await Payment.findOneAndUpdate(
+        { reference, status: { $ne: "success" } },
+        { $set: { status: "success", paidAt, channel: String(data.channel || ""), failReason: "" } },
+        { returnDocument: "after" },
+      ).lean();
+      if (done && User) await User.updateOne({ _id: pay.user }, { $inc: { tutorBonus: pay.credits || 0 } });
+      return done || Payment.findOne({ reference }).lean();
+    }
     const base = (await adFreeUntil(pay.user)) || now();
     const until = new Date(base.getTime() + pay.periodDays * DAY_MS);
     const done = await Payment.findOneAndUpdate(
       { reference, status: { $ne: "success" } },
-      { $set: { status: "success", paidAt: data.paid_at ? new Date(data.paid_at) : now(), channel: String(data.channel || ""), grantedFrom: base, grantedUntil: until, failReason: "" } },
+      { $set: { status: "success", paidAt, channel: String(data.channel || ""), grantedFrom: base, grantedUntil: until, failReason: "" } },
       { returnDocument: "after" },
     ).lean();
     return done || Payment.findOne({ reference }).lean();
@@ -163,7 +195,7 @@ function createBillingRouter({
     const status = ["success", "pending", "failed"].includes(req.query.status) ? req.query.status : null;
     const list = await Payment.find(status ? { status } : {}).sort({ createdAt: -1 }).limit(300).lean();
     // Test payments (made with Paystack's test cards before going live) don't count as money in.
-    const all = (await Payment.find({ status: "success" }).select("user amountKobo paidAt grantedUntil mode").lean()).filter((p) => p.mode !== "test");
+    const all = (await Payment.find({ status: "success" }).select("user amountKobo paidAt grantedUntil mode purpose credits").lean()).filter((p) => p.mode !== "test");
     const t = now();
     const monthStart = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), 1));
     const naira = (ps) => ps.reduce((s, p) => s + (p.amountKobo || 0), 0) / 100;
@@ -182,12 +214,14 @@ function createBillingRouter({
         afterFeesNaira: Math.round(naira(all) - all.reduce((s, p) => s + fee(p), 0)),
         thisMonthNaira: naira(thisMonth),
         thisMonthCount: thisMonth.length,
-        activeAdFree: new Set(all.filter((p) => p.grantedUntil && new Date(p.grantedUntil) > t).map((p) => String(p.user))).size,
+        activeAdFree: new Set(all.filter((p) => p.purpose !== "ai_credits" && p.grantedUntil && new Date(p.grantedUntil) > t).map((p) => String(p.user))).size,
+        creditsSold: all.filter((p) => p.purpose === "ai_credits").reduce((s, p) => s + (p.credits || 0), 0),
       },
       list: list.map((p) => {
         const u = umap.get(String(p.user));
         return {
-          id: String(p._id), reference: p.reference, status: p.status, mode: p.mode || "live", amountNaira: (p.amountKobo || 0) / 100, channel: p.channel,
+          id: String(p._id), reference: p.reference, status: p.status, mode: p.mode || "live", purpose: p.purpose || "ad_free", credits: p.credits || 0,
+          amountNaira: (p.amountKobo || 0) / 100, channel: p.channel,
           createdAt: p.createdAt, paidAt: p.paidAt, grantedUntil: p.grantedUntil, failReason: p.failReason,
           user: { id: String(p.user), name: u?.fullName || "", email: u?.email || "" },
         };
@@ -198,26 +232,26 @@ function createBillingRouter({
   // ---- Students ----
   router.get("/me", authenticate, wrap(async (req, res) => res.json(await status(req.userId))));
 
-  router.post("/ad-free/start", authenticate, wrap(async (req, res) => {
+  // Open a Paystack payment page for one thing on sale.
+  async function startPayment(req, res, { purpose, amountKobo, credits = 0, days = 0, prefix, page }) {
     if (!enabled()) throw httpError(503, "Payments aren't open yet. Check back soon.");
     const user = User ? await User.findById(req.userId).select("email").lean() : null;
     if (!(await canPay(req.userId, user?.email || ""))) throw httpError(503, "Payments aren't open yet. Check back soon.");
     const recent = await Payment.find({ user: req.userId, status: "pending", createdAt: { $gte: new Date(now().getTime() - 3600000) } }).select("_id").lean();
     if (recent.length >= 6) throw httpError(429, "Too many payment attempts. Wait a little and try again.");
     if (!user?.email) throw httpError(400, "Your account needs an email address before you can pay.");
-    const reference = `BMB-AF-${now().getTime().toString(36)}-${crypto.randomBytes(5).toString("hex")}`.toUpperCase();
-    await Payment.create({ user: req.userId, reference, amountKobo: kobo, currency: "NGN", periodDays, mode: testMode ? "test" : "live" });
+    const reference = `BMB-${prefix}-${now().getTime().toString(36)}-${crypto.randomBytes(5).toString("hex")}`.toUpperCase();
+    await Payment.create({ user: req.userId, reference, purpose, credits, amountKobo, currency: "NGN", periodDays: days, mode: testMode ? "test" : "live" });
     const data = await paystack.initialize({
-      email: user.email, amount: kobo, currency: "NGN", reference,
-      callback_url: `${appUrl}/ad-free`,
-      metadata: { purpose: "ad_free", userId: String(req.userId), cancel_action: `${appUrl}/ad-free?cancelled=1` },
+      email: user.email, amount: amountKobo, currency: "NGN", reference,
+      callback_url: `${appUrl}/${page}`,
+      metadata: { purpose, credits, userId: String(req.userId), cancel_action: `${appUrl}/${page}?cancelled=1` },
     });
     if (!data?.authorization_url) throw httpError(502, "Paystack didn't return a payment page. Try again.");
     res.status(201).json({ authorizationUrl: data.authorization_url, reference });
-  }));
-
-  // The student lands back on /ad-free?reference=…; ask Paystack whether it went through.
-  router.post("/ad-free/verify", authenticate, wrap(async (req, res) => {
+  }
+  // The student is back from Paystack: ask Paystack whether it went through.
+  async function verifyPayment(req) {
     const reference = String(req.body?.reference || "").trim().slice(0, 80);
     const pay = reference ? await Payment.findOne({ reference, user: req.userId }).lean() : null;
     if (!pay) throw httpError(404, "We couldn't find that payment.");
@@ -226,7 +260,29 @@ function createBillingRouter({
       const data = await paystack.verify(reference);
       result = (await grant(reference, data)) || (await Payment.findOne({ reference }).lean());
     }
-    res.json({ ...(await status(req.userId)), payment: { reference, status: result.status } });
+    return { reference, status: result.status, purpose: pay.purpose || "ad_free", credits: pay.credits || 0 };
+  }
+
+  router.post("/ad-free/start", authenticate, wrap(async (req, res) => {
+    await startPayment(req, res, { purpose: "ad_free", amountKobo: kobo, days: periodDays, prefix: "AF", page: "ad-free" });
+  }));
+
+  // The student lands back on /ad-free?reference=…; ask Paystack whether it went through.
+  router.post("/ad-free/verify", authenticate, wrap(async (req, res) => {
+    const payment = await verifyPayment(req);
+    res.json({ ...(await status(req.userId)), payment: { reference: payment.reference, status: payment.status } });
+  }));
+
+  // ---- AI credits ----
+  router.get("/credits", authenticate, wrap(async (req, res) => res.json(await creditStatus(req.userId))));
+  router.post("/credits/start", authenticate, wrap(async (req, res) => {
+    const pack = packs.find((p) => p.id === String(req.body?.pack || ""));
+    if (!pack) throw httpError(400, "Pick a credit pack.");
+    await startPayment(req, res, { purpose: "ai_credits", amountKobo: pack.naira * 100, credits: pack.credits, prefix: "CR", page: "credits" });
+  }));
+  router.post("/credits/verify", authenticate, wrap(async (req, res) => {
+    const payment = await verifyPayment(req);
+    res.json({ ...(await creditStatus(req.userId)), payment });
   }));
 
   return router;
@@ -245,7 +301,8 @@ function createDefaultBillingRouter() {
     appUrl: String(process.env.APP_URL || "https://www.bamboapp.me").replace(/\/+$/, ""),
     testers: String(process.env.PAYSTACK_TEST_USERS || "").split(","),
     webhookSecret: String(process.env.PAYSTACK_WEBHOOK_SECRET || "").trim(),
+    allowance: (userId, bonus) => require("../utils/tutorQuota").tutorAllowance(userId, bonus),
   });
 }
 
-module.exports = { createBillingRouter, createDefaultBillingRouter, createPaystack, PRICE_NAIRA, PERIOD_DAYS };
+module.exports = { createBillingRouter, createDefaultBillingRouter, createPaystack, PRICE_NAIRA, PERIOD_DAYS, CREDIT_PACKS };

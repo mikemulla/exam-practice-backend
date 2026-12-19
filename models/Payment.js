@@ -1,12 +1,13 @@
 const mongoose = require("mongoose");
 
-// A Paystack payment. Today the only thing on sale is 30 days without ads (₦1,000).
+// A Paystack payment: 30 days without ads (₦1,000), or a pack of AI credits.
 // Card details never touch Bambo: students pay on Paystack's page and we only keep the reference.
 const paymentSchema = new mongoose.Schema(
   {
     user: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
     reference: { type: String, required: true, unique: true },
-    purpose: { type: String, enum: ["ad_free"], default: "ad_free" },
+    purpose: { type: String, enum: ["ad_free", "ai_credits"], default: "ad_free" },
+    credits: { type: Number, default: 0 }, // AI credits bought (purpose ai_credits)
     amountKobo: { type: Number, required: true }, // ₦1,000 = 100000 kobo
     currency: { type: String, default: "NGN" },
     periodDays: { type: Number, default: 30 },

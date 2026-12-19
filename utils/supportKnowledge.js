@@ -122,34 +122,40 @@ Reply with JSON only, exactly: {"reply": "<your message>", "handoff": <true or f
 // Ads and the ₦1,000 ad-free option are switched off for now. Set BAMBO_ADS=on on Render when they go live.
 const ADS_FACTS = `
 ADS AND AD-FREE
-- Students see a few ads on the dashboard, hub pages and results pages. There are never ads inside a running test.
+- Students see a few ads: a thin bar at the bottom of the screen on the dashboard, subject pages, Review and Essays, and an ad box on results pages and in topic lists. There are never ads inside a running test.
 - Removing ads costs ₦1,000 for 30 days, paid on Paystack's secure page by card, bank transfer or USSD. Open Settings → Ads → "Remove ads", or the "Remove ads" link above any ad. Paying again adds 30 more days. Nothing renews automatically. Bambo never sees card details.
 - If a student paid but still sees ads: ask them to open the ad-free page and press "Check again" if it shows, then log out and back in. If ads still show, hand the chat to the team and ask for the payment reference from their Paystack receipt.`.trim();
 // Ads on, but Paystack isn't live yet (no key, or only a test key), so there is nothing to pay for.
 const ADS_SOON_FACTS = `
 ADS
-- Students see a few ads on the dashboard, hub pages and results pages. There are never ads inside a running test.
+- Students see a few ads: a thin bar at the bottom of the screen on the dashboard, subject pages, Review and Essays, and an ad box on results pages and in topic lists. There are never ads inside a running test.
 - A paid option to remove ads is planned but not open yet. Never promise when, and never ask for payment.`.trim();
 const NO_ADS_FACTS = `
 ADS AND PAYMENTS
 - There are no ads on Bambo at the moment, and nothing to pay for. Some features have daily limits (see DAILY LIMITS).`.trim();
 
-// Daily limits, read from the same server settings the tutor and clerking use (defaults: 20 and 2).
+// Daily limits, read from the same server settings the tutor and clerking use (defaults: 5 and 2).
 function envInt(name, fallback, cap = Infinity) {
   const n = Number(process.env[name]);
   return Number.isInteger(n) && n > 0 ? Math.min(n, cap) : fallback;
 }
-function limitFacts() {
-  const tutor = envInt("TUTOR_USER_DAILY_LIMIT", 20, 20);
+function limitFacts(payments = false) {
+  const { INVITE_BONUS } = require("./invites");
+  const { CREDIT_PACKS } = require("../routes/billingRoutes");
+  const tutor = envInt("TUTOR_USER_DAILY_LIMIT", 5, 5);
   const cases = envInt("CLERKING_DAILY_CASES", 2);
   const messages = envInt("CLERKING_MESSAGES_PER_CASE", 80);
-  return `DAILY LIMITS
-- AI tutor (on missed questions after a test): ${tutor} questions a day per student. The count resets each morning, around 8 to 9 a.m. Nigerian time.
-- When today's tutor questions are used up, any bonus tutor questions are used next. Bonus questions don't expire.
-- To get more tutor questions: invite a classmate with your invite link from the dashboard. When they sign up and finish their first test, you both get 20 bonus tutor questions. You can be rewarded for up to 25 friends.
-- There is no way to buy more tutor questions.
+  const packs = CREDIT_PACKS.map((p) => `${p.credits} credits for ₦${p.naira.toLocaleString("en-NG")}`).join(", or ");
+  const buy = payments
+    ? `- Buy AI credits on the AI credits page (Settings → AI credits, or the "Buy credits" link shown when credits run out): ${packs}. Paid on Paystack's secure page by card, bank transfer or USSD; the credits are added as soon as the payment goes through. Bought credits never expire.`
+    : "- There is no way to buy AI credits yet. Never promise when, and never ask for payment.";
+  return `DAILY LIMITS AND AI CREDITS
+- AI credits pay for the AI tutor (on missed questions after a test) and Bo on essay past questions. 1 credit is 1 tutor question, or 1 Bo action on an essay: each explanation opened for the first time, each follow-up question and each check of the student's points. The detailed essay answers are always free.
+- Every student gets ${tutor} free AI credits a day. They reset each morning, around 8 to 9 a.m. Nigerian time.
+- When today's free credits are used up, bonus credits are used next. Bonus credits never expire.
+${buy}
+- Invite a classmate with your invite link from the dashboard: when they sign up and finish their first test, you both get ${INVITE_BONUS} bonus credits. You can be rewarded for up to 25 friends.
 - Clerk a patient: ${cases} new cases a day, up to ${messages} messages per case. The count resets at midnight Nigerian time. The dashboard shows how many cases are left today.
-- Bo on essay past questions uses the same daily allowance as the AI tutor (then bonus questions): 1 for each explanation opened for the first time, each follow-up question and each check of the student's points. The detailed answers are always free.
 - Send a paper (essay past questions): up to 5 sends a day.
 - Challenges sent to friends stay open for 48 hours.`;
 }
@@ -176,7 +182,7 @@ function formatStudentContext(ctx) {
 // Paying is open to students only with a live Paystack key; a test key (sk_test_…) is for trying it out.
 const paymentsLive = () => /^sk_live_/.test(String(process.env.PAYSTACK_SECRET_KEY || "").trim());
 function systemPrompt(firstName, { ads = process.env.BAMBO_ADS === "on", payments = paymentsLive(), context = null } = {}) {
-  const facts = `${FACTS}\n\n${limitFacts()}\n\n${ads ? (payments ? ADS_FACTS : ADS_SOON_FACTS) : NO_ADS_FACTS}`;
+  const facts = `${FACTS}\n\n${limitFacts(payments)}\n\n${ads ? (payments ? ADS_FACTS : ADS_SOON_FACTS) : NO_ADS_FACTS}`;
   return `${RULES}\n\nThe student's first name: ${firstName || "unknown"}.${formatStudentContext(context)}\n\nFACTS ABOUT BAMBO\n${facts}`;
 }
 

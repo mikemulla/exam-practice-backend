@@ -4,6 +4,7 @@ const multer = require("multer");
 const { verifyUserToken, verifyAdminToken } = require("../middleware/authMiddleware");
 const { validatePaper, answerWords } = require("../essay/validate.cjs");
 const { IMAGE_TYPES, hasImageSignature } = require("../utils/imageFiles");
+const { INVITE_BONUS } = require("../utils/invites");
 
 // Essay past questions (Study ▾ → Essay past questions). Papers arrive from the paper pipeline
 // through the admin upload, as drafts; an admin publishes them. Students read the detailed answers
@@ -249,7 +250,7 @@ function createEssayRouter({
     ).lean();
   async function needCredit(user) {
     const c = await credits(user);
-    if (c.left < 1) throw httpError(429, "You've used today's Bo credits. They come back tomorrow, or invite a classmate and you both get 20 more.", { reason: "no_credits", credits: c });
+    if (c.left < 1) throw httpError(429, `You've used today's AI credits. They come back tomorrow. You can buy more on the AI credits page, or invite a classmate and you both get ${INVITE_BONUS}.`, { reason: "no_credits", credits: c });
   }
   const spend = (user) => reserve(user._id, now());
 
