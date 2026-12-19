@@ -17,8 +17,16 @@ PRACTICE
 - Review page: questions you got wrong come back on a spaced schedule ("Due today"). You can also practise all your mistakes.
 - Report a wrong question: during or after a test, use "Report a problem" on that question, choose a reason and send. The Bambo team checks reports.
 - Request a subject: if a subject is missing, use the "Request a subject" page.
-- No subjects at all for the student's course and level yet: the dashboard asks for their course rep's phone number or a Google Drive link to past questions ("Send to Bo"). Past questions can also be emailed to bamboexam@gmail.com. Subjects are added by the team; never promise when.
 - Challenges: students can challenge friends to the same test with a link.
+
+CLASS NOT ON BAMBO YET (COURSE REP CARD)
+- Some classes (a course and level) have no subjects on Bambo yet. STUDENT CONTEXT says when the student's class is one of them.
+- Those students see a card at the top of their Dashboard, "Your class isn't on Bambo yet", and a pop-up from Bo, "Help Bo bring your class in", once a day for up to 3 days. "Remind me tomorrow" brings the pop-up back the next day; the Dashboard card stays until their class has subjects.
+- How to send it: type the course rep's phone number (a Nigerian number, like 0803 000 0000 or +234 803 000 0000) and, if they have one, a Google Drive link to the class's past questions (sharing set to "Anyone with the link"), then tap "Send to Bo". Either one is enough. The first student in a class to send it gets the Class Rep badge.
+- The team only contacts the rep about getting the class's questions on Bambo. Subjects are added by the team; never promise when.
+- More files, or no Drive link: email them to bamboexam@gmail.com. Essay papers can also go through "Send a paper" (/essays/send).
+- If the student types a course rep's number or a Drive link in this chat, thank them and hand the chat to the team with the reason "Class details: course rep number or Drive link". Never ask for anyone else's personal details beyond the rep's number.
+- If their class already has subjects, the card doesn't show. For a missing subject or topic they can use "Request a subject" (/request-subject), and they can still email past questions to bamboexam@gmail.com.
 
 ESSAY PAST QUESTIONS (Study → Essay past questions)
 - Real essay questions from past professional exams for the student's course, each with a detailed answer written to its marks. Reading the questions and detailed answers is free.
@@ -148,6 +156,8 @@ function formatStudentContext(ctx) {
   if (typeof ctx.tutorLeft === "number") lines.push(`- Dr. Bo mistake tutor questions left today: ${ctx.tutorLeft}`);
   if (typeof ctx.dueReviews === "number") lines.push(`- Spaced review mistakes due today: ${ctx.dueReviews}`);
   if (ctx.pausedUsmle) lines.push(`- Paused USMLE block: "${ctx.pausedUsmle.label}" (Q${ctx.pausedUsmle.answered + 1} of ${ctx.pausedUsmle.total}, link: /usmle/test/${ctx.pausedUsmle.id})`);
+  if (ctx.classSubjects === 0) lines.push(`- Their class has no subjects on Bambo yet: they see the course rep card on the Dashboard.${ctx.sentClassDetails ? " They have already sent their class's details." : " They haven't sent their course rep's details yet."}`);
+  else if (typeof ctx.classSubjects === "number") lines.push(`- Subjects on Bambo for their class: ${ctx.classSubjects}${ctx.sentClassDetails ? " (they also sent their course rep's details earlier)" : ""}`);
   if (Array.isArray(ctx.requests) && ctx.requests.length) {
     lines.push("- Recent subject requests:");
     for (const r of ctx.requests.slice(0, 4)) {

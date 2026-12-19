@@ -76,7 +76,7 @@ const TOLU = 'b'.repeat(24);
 let rid = 0;
 const reqId = () => `req-${Date.now()}-${++rid}`;
 
-async function setup(t, { ai = 'default', limits = {}, failEmails = 0 } = {}) {
+async function setup(t, { ai = 'default', limits = {}, failEmails = 0, extra = {} } = {}) {
   const SupportChat = model(() => ({ status: 'ai', messages: [], adminUnread: 0, studentUnread: 0, alertedAt: null, aiDay: '', aiToday: 0, aiTotal: 0, aiBusyUntil: new Date(0), lastRequestId: '', handoffReason: '' }));
   const SupportUsage = model(() => ({ aiCalls: 0 }));
   const User = model();
@@ -97,7 +97,7 @@ async function setup(t, { ai = 'default', limits = {}, failEmails = 0 } = {}) {
   const authenticate = (req, res, next) => { const u = req.get('x-user'); if (!u) return res.status(401).json({ message: 'login' }); req.userId = u; next(); };
   const authenticateAdmin = (req, res, next) => (req.get('x-admin') ? next() : res.status(403).json({ message: 'admin' }));
   app.use('/api/support', createSupportRouter({
-    SupportChat, SupportUsage, User, authenticate, authenticateAdmin, now: () => clock, limits,
+    SupportChat, SupportUsage, User, authenticate, authenticateAdmin, now: () => clock, limits, ...extra,
     ai: ai === 'default' ? fakeAi : ai, notify: async (e) => { if (failEmails > 0) { failEmails -= 1; throw new Error('Brevo down'); } emails.push(e); },
   }));
   const server = app.listen(0);
@@ -112,7 +112,7 @@ async function setup(t, { ai = 'default', limits = {}, failEmails = 0 } = {}) {
   const say = (text, who = ADA, id = reqId()) => call('POST', '/chat/messages', { text, requestId: id }, who);
   const tick = (ms) => { clock = new Date(clock.getTime() + ms); };
   const flush = () => new Promise((r) => setTimeout(r, 20));
-  return { call, say, tick, flush, asked, emails, SupportChat, SupportUsage };
+  return { call, say, tick, flush, asked, emails, SupportChat, SupportUsage, User };
 }
 
 test('the assistant answers, hands a refund to the team, and the admin is emailed once until they reply', async (t) => {
@@ -308,4 +308,26 @@ test('Bo can link to the essay pages, but never outside Bambo', async () => {
   assert.deepEqual(out.actions.map((a) => a.to), ['/essays', '/essays/send']);
   const bad = createOpenAiSupport({ apiKey: 'sk-test', fetchImpl: async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify({ reply: 'x', actions: [{ label: 'Bad', to: '/essays-evil//x' }, { label: 'Admin', to: '/admin-essays' }] }) } }] }) }) });
   assert.equal((await bad({ history: [{ from: 'student', text: 'x' }], name: '' })).actions, undefined);
+});
+
+test('Bo knows when a class has no subjects yet and whether the course rep card was sent', async (t) => {
+  const COURSE = 'c'.repeat(24);
+  const Subject = { countDocuments: async (f) => (String(f.courseId) === COURSE && f.level === 400 ? 0 : 5) };
+  const ClassLead = { findOne: (f) => chain(f.userId === TOLU ? { _id: 'lead1' } : null) };
+  const f = await setup(t, { extra: { Subject, ClassLead } });
+  Object.assign(f.User.docs[0], { courseId: COURSE });
+  Object.assign(f.User.docs[1], { courseId: COURSE });
+  const ada = (await f.call('GET', '/context')).body;
+  assert.equal(ada.classSubjects, 0);
+  assert.equal(ada.sentClassDetails, false);
+  const tolu = (await f.call('GET', '/context', undefined, TOLU)).body;
+  assert.equal(tolu.classSubjects, 5);
+  assert.equal(tolu.sentClassDetails, true);
+  const { systemPrompt } = require('../utils/supportKnowledge');
+  const p = systemPrompt('Ada', { context: ada });
+  assert.match(p, /Their class has no subjects on Bambo yet/);
+  assert.match(p, /haven't sent their course rep's details/);
+  assert.match(p, /Send to Bo/);
+  assert.match(p, /Class Rep badge/);
+  assert.match(systemPrompt('Tolu', { context: tolu }), /Subjects on Bambo for their class: 5/);
 });

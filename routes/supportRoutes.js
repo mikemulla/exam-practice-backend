@@ -92,7 +92,7 @@ function createOpenAiSupport({ apiKey, model = "gpt-4.1-mini", fetchImpl = globa
 
 function createSupportRouter({
   SupportChat, SupportUsage, User = null, Course = null, SubjectRequest = null,
-  UsmleTest = null, TestResult = null, getTutorAllowance = null,
+  UsmleTest = null, TestResult = null, getTutorAllowance = null, Subject = null, ClassLead = null,
   authenticate, authenticateAdmin,
   ai = null, notify = async () => {}, now = () => new Date(), limits = {},
   adminUrl = "https://www.bamboapp.me/admin-support",
@@ -133,11 +133,14 @@ function createSupportRouter({
     if (!User || !userId) return page ? { page } : null;
     const u = await User.findById(userId).select("fullName level courseId course tutorBonus").lean().catch(() => null);
     if (!u) return page ? { page } : null;
-    const [courseName, allowance, reqs, paused] = await Promise.all([
+    const [courseName, allowance, reqs, paused, classSubjects, lead] = await Promise.all([
       resolveCourseName(u),
       getTutorAllowance ? getTutorAllowance(userId, u.tutorBonus || 0, now()).catch(() => null) : Promise.resolve(null),
       SubjectRequest ? SubjectRequest.find({ userId }).sort({ createdAt: -1 }).limit(4).select("subject topic status").lean().catch(() => []) : Promise.resolve([]),
       UsmleTest ? UsmleTest.findOne({ user: userId, status: "active" }).sort({ updatedAt: -1 }).select("label mode items").lean().catch(() => null) : Promise.resolve(null),
+      // Does their class (course + level) have any subjects yet? If not, the dashboard asks for the course rep's details.
+      Subject && u.courseId && u.level ? Subject.countDocuments({ courseId: u.courseId, level: u.level }).catch(() => null) : Promise.resolve(null),
+      ClassLead ? ClassLead.findOne({ userId }).select("_id").lean().catch(() => null) : Promise.resolve(null),
     ]);
     let pausedUsmle = null;
     if (paused && Array.isArray(paused.items) && paused.items.length) {
@@ -160,6 +163,8 @@ function createSupportRouter({
       pausedUsmle,
       testsToday,
       requests: (reqs || []).map((r) => ({ subject: r.subject, topic: r.topic, status: r.status })),
+      classSubjects: typeof classSubjects === "number" ? classSubjects : null,
+      sentClassDetails: Boolean(lead),
     };
   }
 
@@ -444,6 +449,8 @@ function createDefaultSupportRouter() {
     SubjectRequest: require("../models/SubjectRequest"),
     UsmleTest: require("../models/UsmleTest"),
     TestResult: require("../models/TestResult"),
+    Subject: require("../models/Subject"),
+    ClassLead: require("../models/ClassLead"),
     getTutorAllowance: tutorAllowance,
     authenticate: verifyUserToken,
     authenticateAdmin: verifyAdminToken,
