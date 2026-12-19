@@ -74,8 +74,10 @@ function createBillingRouter({
     return testerEmails.has(String(e || "").trim().toLowerCase());
   }
 
+  // Once the live key is in, test payments (no real money) no longer remove ads.
   async function adFreeUntil(userId) {
-    const p = await Payment.findOne({ user: userId, status: "success" }).sort({ grantedUntil: -1 }).select("grantedUntil").lean();
+    const filter = testMode ? { user: userId, status: "success" } : { user: userId, status: "success", mode: { $ne: "test" } };
+    const p = await Payment.findOne(filter).sort({ grantedUntil: -1 }).select("grantedUntil").lean();
     return p?.grantedUntil && new Date(p.grantedUntil) > now() ? new Date(p.grantedUntil) : null;
   }
   async function status(userId) {

@@ -271,3 +271,19 @@ test('webhooks signed with the current Paystack-Signature header and the webhook
   // no signature at all
   assert.equal((await g.call('POST', '/paystack/webhook', ev2, null)).status, 400);
 });
+
+test('test payments stop removing ads once the live key is in', async (t) => {
+  const testDays = { user: ADA, reference: 'BMB-AF-T1', status: 'success', mode: 'test', amountKobo: 100000, grantedUntil: new Date('2027-01-18T10:00:00Z') };
+  const trial = await setup(t, { key: TEST_KEY, testers: ['ada@example.com'] });
+  trial.Payment.docs.push({ ...testDays });
+  assert.equal((await trial.call('GET', '/me')).body.adFree, true, 'in test mode the test payment counts');
+
+  const live = await setup(t);
+  live.Payment.docs.push({ ...testDays });
+  assert.equal((await live.call('GET', '/me')).body.adFree, false, 'live: ads are back');
+  // a real payment starts from today, not from the end of the test time
+  const ref = (await live.call('POST', '/ad-free/start', {})).body.reference;
+  live.remote.set(ref, live.paid(ref));
+  const ok = await live.call('POST', '/ad-free/verify', { reference: ref });
+  assert.equal(new Date(ok.body.adFreeUntil).toISOString(), '2027-01-13T10:00:00.000Z');
+});
