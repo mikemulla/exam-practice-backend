@@ -8,6 +8,12 @@ const express = require("express");
 // PAYSTACK_TEST_USERS (comma-separated) can pay, using Paystack's test cards; every other student
 // still sees "Payments open soon". Test payments are marked as tests and left out of the money totals.
 // Going live: replace the key with the live one (sk_live_…). Nothing else changes.
+//
+// Webhooks: Paystack signs each one. We accept either signature:
+//  - Paystack-Signature (current): "t=<seconds>,v1=<whk_id>:<hex>", an HMAC-SHA512 of "<t>.<raw body>" keyed with
+//    the webhook signing secret (whsec_…, Paystack Dashboard → Developers → API configuration). Set it on Render as
+//    PAYSTACK_WEBHOOK_SECRET; test and live mode each have their own.
+//  - X-Paystack-Signature (older, deprecated by Paystack): an HMAC-SHA512 of the raw body keyed with the secret key.
 const PRICE_NAIRA = 1000;
 const PERIOD_DAYS = 30;
 const DAY_MS = 86400000;
@@ -51,6 +57,7 @@ function createPaystack({ secretKey, fetchImpl = globalThis.fetch }) {
 function createBillingRouter({
   Payment, User = null, authenticate, authenticateAdmin, paystack = null, secretKey = "",
   appUrl = "https://www.bamboapp.me", now = () => new Date(), price = PRICE_NAIRA, periodDays = PERIOD_DAYS, testers = [],
+  webhookSecret = "", log = (...a) => console.warn(...a),
 }) {
   const router = express.Router();
   const enabled = () => Boolean(paystack && secretKey);
@@ -103,14 +110,47 @@ function createBillingRouter({
     return done || Payment.findOne({ reference }).lean();
   }
 
+  const sameHex = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+  // The current header: t=<seconds>,v1=<key id>:<signature>[,v1=…] (two v1 values while a secret is being rotated).
+  function newSignatureOk(header, raw) {
+    if (!header || !webhookSecret) return false;
+    let t = null;
+    const sigs = [];
+    for (const part of header.split(",")) {
+      const i = part.indexOf("=");
+      const k = part.slice(0, i).trim();
+      const v = part.slice(i + 1).trim();
+      if (k === "t") t = Number(v);
+      if (k === "v1") sigs.push(v.slice(v.indexOf(":") + 1).toLowerCase());
+    }
+    if (!Number.isFinite(t) || Math.abs(now().getTime() / 1000 - t) > 300) return false;
+    const want = crypto.createHmac("sha512", webhookSecret).update(`${t}.`).update(raw).digest("hex");
+    return sigs.some((sig) => sameHex(sig, want));
+  }
+  function oldSignatureOk(header, raw) {
+    if (!header) return false;
+    return sameHex(header.toLowerCase(), crypto.createHmac("sha512", secretKey).update(raw).digest("hex"));
+  }
+
   // ---- Paystack calls this when a payment succeeds. No login: the signature proves it is Paystack. ----
   router.post("/paystack/webhook", wrap(async (req, res) => {
     if (!secretKey) return res.status(404).end();
     const raw = req.rawBody;
-    const sig = String(req.get("x-paystack-signature") || "");
-    if (!raw || !sig) return res.status(400).end();
-    const want = crypto.createHmac("sha512", secretKey).update(raw).digest("hex");
-    if (sig.length !== want.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want))) return res.status(401).end();
+    const fresh = String(req.get("paystack-signature") || "");
+    const old = String(req.get("x-paystack-signature") || "");
+    if (!raw || (!fresh && !old)) return res.status(400).end();
+    if (!newSignatureOk(fresh, raw) && !oldSignatureOk(old, raw)) {
+      // Say which check failed, so it can be fixed from Render's logs. Never logs a key or a signature.
+      const keyIds = [...fresh.matchAll(/v1=([^:,]+):/g)].map((m) => m[1]);
+      log("billing: webhook signature rejected", JSON.stringify({
+        newHeader: Boolean(fresh), newKeyIds: keyIds, webhookSecretSet: Boolean(webhookSecret),
+        webhookSecretMode: webhookSecret ? (webhookSecret.startsWith("whsec_") ? "ok-prefix" : "wrong-prefix") : "none",
+        oldHeader: Boolean(old), oldLength: old.length, keyMode: testMode ? "test" : "live",
+        eventMode: String(req.body?.data?.domain || "?"), bodyBytes: raw.length,
+        matchesReserialised: Boolean(old) && oldSignatureOk(old, Buffer.from(JSON.stringify(req.body || {}))),
+      }));
+      return res.status(401).end();
+    }
     const event = req.body || {};
     if (event.event === "charge.success" && event.data?.reference) await grant(String(event.data.reference), event.data);
     res.status(200).json({ ok: true });
@@ -202,6 +242,7 @@ function createDefaultBillingRouter() {
     paystack: secretKey ? createPaystack({ secretKey }) : null,
     appUrl: String(process.env.APP_URL || "https://www.bamboapp.me").replace(/\/+$/, ""),
     testers: String(process.env.PAYSTACK_TEST_USERS || "").split(","),
+    webhookSecret: String(process.env.PAYSTACK_WEBHOOK_SECRET || "").trim(),
   });
 }
 

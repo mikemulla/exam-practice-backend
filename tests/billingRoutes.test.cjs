@@ -49,7 +49,8 @@ const ADA = 'a'.repeat(24);
 const TOLU = 'b'.repeat(24);
 const CHI = 'c'.repeat(24);
 
-async function setup(t, { withKey = true, key = SECRET, testers = [] } = {}) {
+async function setup(t, { withKey = true, key = SECRET, testers = [], webhookSecret = '' } = {}) {
+  const logs = [];
   const Payment = model();
   const User = model();
   User.docs.push({ _id: ADA, fullName: 'Ada Okafor', email: 'ada@example.com' }, { _id: TOLU, fullName: 'Tolu Bello', email: '' }, { _id: CHI, fullName: 'Chi Eze', email: 'chi@example.com' });
@@ -66,7 +67,7 @@ async function setup(t, { withKey = true, key = SECRET, testers = [] } = {}) {
   app.use(express.json({ verify: (req, _res, buf) => { if (req.originalUrl.startsWith('/api/billing/')) req.rawBody = buf; } }));
   app.use('/api/billing', createBillingRouter({
     Payment, User, authenticate, authenticateAdmin, appUrl: 'https://www.bamboapp.me', now: () => clock,
-    secretKey: withKey ? key : '', paystack: withKey ? paystack : null, testers,
+    secretKey: withKey ? key : '', paystack: withKey ? paystack : null, testers, webhookSecret, log: (...a) => logs.push(a.join(' ')),
   }));
   const server = app.listen(0);
   t.after(() => server.close());
@@ -80,7 +81,7 @@ async function setup(t, { withKey = true, key = SECRET, testers = [] } = {}) {
     return { status: r.status, body: json };
   }
   const paid = (ref, extra = {}) => ({ status: 'success', reference: ref, amount: 100000, currency: 'NGN', channel: 'card', paid_at: clock.toISOString(), ...extra });
-  return { call, Payment, remote, paystackCalls, paid, tick: (ms) => { clock = new Date(clock.getTime() + ms); }, now: () => clock };
+  return { call, Payment, remote, paystackCalls, paid, logs, tick: (ms) => { clock = new Date(clock.getTime() + ms); }, now: () => clock };
 }
 const sign = (raw, key = SECRET) => crypto.createHmac('sha512', key).update(raw).digest('hex');
 
@@ -234,4 +235,39 @@ test('with a test key only the listed testers can pay, and test payments stay ou
   assert.equal((await live.call('GET', '/admin/payments', undefined, 'admin')).body.mode, 'live');
   const off = await setup(t, { withKey: false });
   assert.equal((await off.call('GET', '/admin/payments', undefined, 'admin')).body.mode, 'off');
+});
+
+test('webhooks signed with the current Paystack-Signature header and the webhook signing secret', async (t) => {
+  const WHSEC = 'whsec_' + 'q'.repeat(32);
+  const f = await setup(t, { key: TEST_KEY, testers: ['ada@example.com'], webhookSecret: WHSEC });
+  const ref = (await f.call('POST', '/ad-free/start', {})).body.reference;
+  const event = JSON.stringify({ event: 'charge.success', data: { ...f.paid(ref), domain: 'test' } });
+  const ts = Math.floor(f.now().getTime() / 1000);
+  const v1 = (secret, at = ts) => `v1=whk_abc123:${crypto.createHmac('sha512', secret).update(`${at}.${event}`).digest('hex')}`;
+  const hook = (header) => f.call('POST', '/paystack/webhook', event, null, { 'paystack-signature': header });
+
+  assert.equal((await hook(`t=${ts},${v1('whsec_wrong')}`)).status, 401, 'wrong secret');
+  assert.equal((await hook(`t=${ts - 900},${v1(WHSEC, ts - 900)}`)).status, 401, 'more than 5 minutes old');
+  assert.equal((await f.call('GET', '/me')).body.adFree, false);
+  // the log says which check failed, and never prints a key, a secret or a signature
+  const line = f.logs.at(-1);
+  assert.match(line, /webhook signature rejected/);
+  assert.match(line, /"newHeader":true/);
+  assert.match(line, /"newKeyIds":\["whk_abc123"\]/);
+  assert.match(line, /"webhookSecretMode":"ok-prefix"/);
+  assert.match(line, /"eventMode":"test"/);
+  for (const secret of [WHSEC, TEST_KEY, SECRET]) assert.ok(!line.includes(secret), 'no secrets in logs');
+  assert.ok(!/[0-9a-f]{64}/.test(line), 'no signatures in logs');
+
+  // while a secret is being rotated there are two v1 values; one good one is enough
+  assert.equal((await hook(`t=${ts},${v1('whsec_old')},${v1(WHSEC)}`)).status, 200);
+  assert.equal((await f.call('GET', '/me')).body.adFree, true);
+
+  // the older X-Paystack-Signature still works on its own
+  const g = await setup(t, { key: TEST_KEY, testers: ['ada@example.com'], webhookSecret: WHSEC });
+  const ref2 = (await g.call('POST', '/ad-free/start', {})).body.reference;
+  const ev2 = JSON.stringify({ event: 'charge.success', data: g.paid(ref2) });
+  assert.equal((await g.call('POST', '/paystack/webhook', ev2, null, { 'x-paystack-signature': sign(ev2, TEST_KEY) })).status, 200);
+  // no signature at all
+  assert.equal((await g.call('POST', '/paystack/webhook', ev2, null)).status, 400);
 });
