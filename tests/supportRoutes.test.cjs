@@ -292,3 +292,17 @@ test('a failed alert email is tried again on the next student message', async (t
   await f.flush();
   assert.equal(f.emails.length, 1, 'still one email per chat until you reply');
 });
+
+test('Bo can link to the essay pages, but never outside Bambo', async () => {
+  const actions = [
+    { label: 'Open Essay past questions', to: '/essays' },
+    { label: 'Send a paper', to: '/essays/send' },
+    { label: 'Elsewhere', to: 'https://example.com/essays' },
+  ];
+  const fetchImpl = async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify({ reply: 'Here it is.', handoff: false, reason: '', actions }) } }] }) });
+  const answer = createOpenAiSupport({ apiKey: 'sk-test', fetchImpl });
+  const out = await answer({ history: [{ from: 'student', text: 'essays?' }], name: 'Ada' });
+  assert.deepEqual(out.actions.map((a) => a.to), ['/essays', '/essays/send']);
+  const bad = createOpenAiSupport({ apiKey: 'sk-test', fetchImpl: async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify({ reply: 'x', actions: [{ label: 'Bad', to: '/essays-evil//x' }, { label: 'Admin', to: '/admin-essays' }] }) } }] }) }) });
+  assert.equal((await bad({ history: [{ from: 'student', text: 'x' }], name: '' })).actions, undefined);
+});

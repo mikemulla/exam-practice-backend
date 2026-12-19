@@ -30,7 +30,7 @@ const firstName = (u) => String(u?.fullName || u?.name || "").trim().split(/\s+/
 const cleanText = (t) => String(t || "").replace(/\r\n/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 
 const VALID_POSES = new Set(["wave", "think", "explain", "celebrate", "envelope"]);
-const SAFE_ACTION_PATH = /^\/(user-dashboard|user|settings|ad-free|mistakes|clerking|anatomy|usmle|subject|quick-review|request-subject|results|leaderboard)(\/[A-Za-z0-9._-]+)*$/;
+const SAFE_ACTION_PATH = /^\/(user-dashboard|user|settings|ad-free|mistakes|clerking|anatomy|usmle|subject|quick-review|request-subject|results|leaderboard|essays)(\/[A-Za-z0-9._-]+)*$/;
 const cleanPage = (p) => {
   const s = String(p || "").trim().slice(0, 120);
   return s.startsWith("/") ? s : "";
