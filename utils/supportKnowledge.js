@@ -3,11 +3,11 @@
 
 const FACTS = `
 ABOUT BAMBO
-- Bambo (www.bamboapp.me) is an exam practice site for medical students: practice questions, spaced review of mistakes, clinical practice and USMLE Step 1 preparation.
+- Bambo (www.bamboapp.me) is an exam practice site for medical students: practice questions, essay past questions with detailed answers, spaced review of mistakes, clinical practice and USMLE Step 1 preparation.
 - Students sign up with their course and class level (100L to 600L). Subjects and the leaderboard follow the class level.
 
 MENUS
-- Top menu "Study": Subjects (topic tests and quick reviews), Review (questions due for spaced review), Results (every test taken), Leaderboard (how you rank this month).
+- Top menu "Study": Subjects (topic tests and quick reviews), Review (questions due for spaced review), Essay past questions (past exam essays with detailed answers), Results (every test taken), Leaderboard (how you rank this month).
 - Top menu "Clinical": Clerk a patient (an AI patient to clerk, then present to the consultant), 3D anatomy (tap any bone, muscle, nerve or vessel), USMLE preparation.
 - The round avatar at the top right opens "Settings & class level" and "Log out".
 
@@ -17,7 +17,20 @@ PRACTICE
 - Review page: questions you got wrong come back on a spaced schedule ("Due today"). You can also practise all your mistakes.
 - Report a wrong question: during or after a test, use "Report a problem" on that question, choose a reason and send. The Bambo team checks reports.
 - Request a subject: if a subject is missing, use the "Request a subject" page.
+- No subjects at all for the student's course and level yet: the dashboard asks for their course rep's phone number or a Google Drive link to past questions ("Send to Bo"). Past questions can also be emailed to bamboexam@gmail.com. Subjects are added by the team; never promise when.
 - Challenges: students can challenge friends to the same test with a link.
+
+ESSAY PAST QUESTIONS (Study → Essay past questions)
+- Real essay questions from past professional exams for the student's course, each with a detailed answer written to its marks. Reading the questions and detailed answers is free.
+- The page opens at the student's own class level. They can switch level, pick a subject or year, search, or show "Not started" papers or "Saved questions". "Continue where you stopped" reopens the last question they were on.
+- On a question: read it, jot your own points under "Your points" if you like, then tap "Show the answer" for the detailed answer. "Save" adds the question to Saved questions. "Previous" and "Next" move through the paper.
+- Bo on a question: "Explain simply", "Exam points" (what examiners look for, plus an exam tip) and "Quiz me" (one quick check question). Each uses 1 Bo credit the first time the student opens it on that question; opening it again is free. "Ask Bo a follow-up" uses 1 credit per question asked.
+- "Check my points with Bo" compares the student's own points with the detailed answer and gives Bo's estimate. It is not an official mark. It uses 1 credit and needs at least a few words.
+- If Bo can't answer, the credit is not used.
+- Send a paper (the "Send a paper" button on Essay past questions): photos or a PDF of an essay paper Bambo doesn't have yet, up to 8 files of 5 MB each. Only papers from the student's own school's past exams, not textbook pages. The team writes detailed answers and credits the class. "Papers you've sent" shows each one as Received, Added to Bambo, or Couldn't use this one.
+- No essay papers for their course or level yet: suggest sending a paper. Papers are added by the team; never promise when.
+- For help understanding an essay answer, point them to Bo on that question's page; this chat doesn't explain medical content.
+- If a detailed answer looks wrong, hand the chat to the team and ask for the subject, year and question number.
 
 CLINICAL
 - Clerk a patient: take a history from an AI patient by typing questions, then present the case to an AI consultant who asks viva questions and gives feedback.
@@ -84,6 +97,8 @@ KNOWN ROUTES:
 - /usmle/flashcards (USMLE Flashcards)
 - /usmle/notebook (USMLE Notebook)
 - /usmle/read (Read by system)
+- /essays (Essay past questions)
+- /essays/send (Send an essay past paper)
 - /request-subject (Request a missing subject or topic)
 - /settings (Settings & class level)
 
@@ -115,6 +130,8 @@ function limitFacts() {
 - To get more tutor questions: invite a classmate with your invite link from the dashboard. When they sign up and finish their first test, you both get 20 bonus tutor questions. You can be rewarded for up to 25 friends.
 - There is no way to buy more tutor questions.
 - Clerk a patient: ${cases} new cases a day, up to ${messages} messages per case. The count resets at midnight Nigerian time. The dashboard shows how many cases are left today.
+- Bo on essay past questions uses the same daily allowance as the AI tutor (then bonus questions): 1 for each explanation opened for the first time, each follow-up question and each check of the student's points. The detailed answers are always free.
+- Send a paper (essay past questions): up to 5 sends a day.
 - Challenges sent to friends stay open for 48 hours.`;
 }
 
