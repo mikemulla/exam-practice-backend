@@ -16,6 +16,7 @@ const paymentSchema = new mongoose.Schema(
     grantedFrom: { type: Date, default: null },
     grantedUntil: { type: Date, default: null }, // ads are off until this time
     failReason: { type: String, default: "" },
+    mode: { type: String, enum: ["test", "live"], default: "live" }, // test = made with a Paystack test key and test card
   },
   { timestamps: true },
 );

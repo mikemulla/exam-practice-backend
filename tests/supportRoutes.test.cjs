@@ -268,6 +268,12 @@ test('the OpenAI call: sends the rules and history, reads the JSON reply', async
   const soon = systemPrompt('Ada', { ads: true, payments: false });
   assert.match(soon, /see a few ads/, 'ads on without Paystack: Bo knows there are ads');
   assert.doesNotMatch(soon, /₦1,000/, 'but never asks anyone to pay');
+  const savedKey = process.env.PAYSTACK_SECRET_KEY;
+  process.env.PAYSTACK_SECRET_KEY = 'sk_test_' + 'z'.repeat(20);
+  assert.doesNotMatch(systemPrompt('Ada', { ads: true }), /₦1,000/, 'a Paystack test key is not live: Bo still says payments are coming');
+  process.env.PAYSTACK_SECRET_KEY = 'sk_live_' + 'z'.repeat(20);
+  assert.match(systemPrompt('Ada', { ads: true }), /₦1,000 for 30 days/, 'the live key opens it');
+  if (savedKey === undefined) delete process.env.PAYSTACK_SECRET_KEY; else process.env.PAYSTACK_SECRET_KEY = savedKey;
   assert.doesNotMatch(body.messages[0].content, /NBME|UWorld|First Aid/);
   assert.deepEqual(body.messages.slice(1).map((m) => m.role), ['user', 'assistant', 'user']);
   assert.match(body.messages[2].content, /Bambo team wrote/);

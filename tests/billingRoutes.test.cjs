@@ -43,14 +43,16 @@ function model() {
   };
 }
 
-const SECRET = 'sk_test_' + 'x'.repeat(40); // a made-up test key
+const SECRET = 'sk_live_' + 'x'.repeat(40); // a made-up live key
+const TEST_KEY = 'sk_test_' + 'y'.repeat(40); // a made-up test key
 const ADA = 'a'.repeat(24);
 const TOLU = 'b'.repeat(24);
+const CHI = 'c'.repeat(24);
 
-async function setup(t, { withKey = true } = {}) {
+async function setup(t, { withKey = true, key = SECRET, testers = [] } = {}) {
   const Payment = model();
   const User = model();
-  User.docs.push({ _id: ADA, fullName: 'Ada Okafor', email: 'ada@example.com' }, { _id: TOLU, fullName: 'Tolu Bello', email: '' });
+  User.docs.push({ _id: ADA, fullName: 'Ada Okafor', email: 'ada@example.com' }, { _id: TOLU, fullName: 'Tolu Bello', email: '' }, { _id: CHI, fullName: 'Chi Eze', email: 'chi@example.com' });
   let clock = new Date('2026-12-14T10:00:00Z');
   const paystackCalls = [];
   const remote = new Map(); // what Paystack would say for each reference
@@ -64,7 +66,7 @@ async function setup(t, { withKey = true } = {}) {
   app.use(express.json({ verify: (req, _res, buf) => { if (req.originalUrl.startsWith('/api/billing/')) req.rawBody = buf; } }));
   app.use('/api/billing', createBillingRouter({
     Payment, User, authenticate, authenticateAdmin, appUrl: 'https://www.bamboapp.me', now: () => clock,
-    secretKey: withKey ? SECRET : '', paystack: withKey ? paystack : null,
+    secretKey: withKey ? key : '', paystack: withKey ? paystack : null, testers,
   }));
   const server = app.listen(0);
   t.after(() => server.close());
@@ -80,12 +82,12 @@ async function setup(t, { withKey = true } = {}) {
   const paid = (ref, extra = {}) => ({ status: 'success', reference: ref, amount: 100000, currency: 'NGN', channel: 'card', paid_at: clock.toISOString(), ...extra });
   return { call, Payment, remote, paystackCalls, paid, tick: (ms) => { clock = new Date(clock.getTime() + ms); }, now: () => clock };
 }
-const sign = (raw) => crypto.createHmac('sha512', SECRET).update(raw).digest('hex');
+const sign = (raw, key = SECRET) => crypto.createHmac('sha512', key).update(raw).digest('hex');
 
 test('₦1,000 buys 30 days without ads; a second payment adds 30 more on top', async (t) => {
   const f = await setup(t);
   const me = await f.call('GET', '/me');
-  assert.deepEqual(me.body, { adFree: false, adFreeUntil: null, priceNaira: 1000, periodDays: 30, payments: true });
+  assert.deepEqual(me.body, { adFree: false, adFreeUntil: null, priceNaira: 1000, periodDays: 30, payments: true, testMode: false });
   assert.equal((await f.call('GET', '/me', undefined, null)).status, 401);
 
   const start = await f.call('POST', '/ad-free/start', {});
@@ -189,4 +191,47 @@ test('admin sees payments, money in and who is ad-free', async (t) => {
   assert.equal(a.list.find((p) => p.status === 'success').user.name, 'Ada Okafor');
   const pending = (await f.call('GET', '/admin/payments?status=pending', undefined, 'admin')).body.list;
   assert.equal(pending.length, 1);
+});
+
+test('with a test key only the listed testers can pay, and test payments stay out of the money totals', async (t) => {
+  const f = await setup(t, { key: TEST_KEY, testers: [' ADA@example.com ', ''] });
+  // Ada is a tester: she can pay, and the page knows it's a test
+  const ada = (await f.call('GET', '/me')).body;
+  assert.equal(ada.payments, true);
+  assert.equal(ada.testMode, true);
+  // Chi is an ordinary student: payments look closed to her, exactly as before Paystack was set up
+  const chi = (await f.call('GET', '/me', undefined, CHI)).body;
+  assert.equal(chi.payments, false);
+  assert.equal(chi.testMode, false);
+  assert.equal((await f.call('POST', '/ad-free/start', {}, CHI)).status, 503);
+
+  const ref = (await f.call('POST', '/ad-free/start', {})).body.reference;
+  assert.equal(f.Payment.docs.find((p) => p.reference === ref).mode, 'test');
+  // Paystack signs test webhooks with the test key
+  const event = JSON.stringify({ event: 'charge.success', data: f.paid(ref) });
+  assert.equal((await f.call('POST', '/paystack/webhook', event, null, { 'x-paystack-signature': sign(event) })).status, 401, 'live-key signature');
+  assert.equal((await f.call('POST', '/paystack/webhook', event, null, { 'x-paystack-signature': sign(event, TEST_KEY) })).status, 200);
+  assert.equal((await f.call('GET', '/me')).body.adFree, true);
+
+  const a = (await f.call('GET', '/admin/payments', undefined, 'admin')).body;
+  assert.equal(a.mode, 'test');
+  assert.equal(a.testers, 1);
+  assert.equal(a.totals.paidCount, 0, 'test payments are not money in');
+  assert.equal(a.totals.revenueNaira, 0);
+  assert.equal(a.totals.activeAdFree, 0);
+  assert.equal(a.list[0].mode, 'test');
+
+  // a test key with nobody listed: nobody can pay
+  const none = await setup(t, { key: TEST_KEY });
+  assert.equal((await none.call('GET', '/me')).body.payments, false);
+  assert.equal((await none.call('POST', '/ad-free/start', {})).status, 503);
+
+  // the live key: everyone can pay, payments are real, testers list ignored
+  const live = await setup(t, { testers: ['ada@example.com'] });
+  assert.equal((await live.call('GET', '/me', undefined, CHI)).body.payments, true);
+  const lref = (await live.call('POST', '/ad-free/start', {}, CHI)).body.reference;
+  assert.equal(live.Payment.docs.find((p) => p.reference === lref).mode, 'live');
+  assert.equal((await live.call('GET', '/admin/payments', undefined, 'admin')).body.mode, 'live');
+  const off = await setup(t, { withKey: false });
+  assert.equal((await off.call('GET', '/admin/payments', undefined, 'admin')).body.mode, 'off');
 });

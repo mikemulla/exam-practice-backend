@@ -125,7 +125,7 @@ ADS AND AD-FREE
 - Students see a few ads on the dashboard, hub pages and results pages. There are never ads inside a running test.
 - Removing ads costs ₦1,000 for 30 days, paid on Paystack's secure page by card, bank transfer or USSD. Open Settings → Ads → "Remove ads", or the "Remove ads" link above any ad. Paying again adds 30 more days. Nothing renews automatically. Bambo never sees card details.
 - If a student paid but still sees ads: ask them to open the ad-free page and press "Check again" if it shows, then log out and back in. If ads still show, hand the chat to the team and ask for the payment reference from their Paystack receipt.`.trim();
-// Ads on, but Paystack isn't set up yet (no PAYSTACK_SECRET_KEY), so there is nothing to pay for.
+// Ads on, but Paystack isn't live yet (no key, or only a test key), so there is nothing to pay for.
 const ADS_SOON_FACTS = `
 ADS
 - Students see a few ads on the dashboard, hub pages and results pages. There are never ads inside a running test.
@@ -173,7 +173,9 @@ function formatStudentContext(ctx) {
   return lines.length ? `\n\nSTUDENT CONTEXT (live from this student's account)\n${lines.join("\n")}` : "";
 }
 
-function systemPrompt(firstName, { ads = process.env.BAMBO_ADS === "on", payments = Boolean(String(process.env.PAYSTACK_SECRET_KEY || "").trim()), context = null } = {}) {
+// Paying is open to students only with a live Paystack key; a test key (sk_test_…) is for trying it out.
+const paymentsLive = () => /^sk_live_/.test(String(process.env.PAYSTACK_SECRET_KEY || "").trim());
+function systemPrompt(firstName, { ads = process.env.BAMBO_ADS === "on", payments = paymentsLive(), context = null } = {}) {
   const facts = `${FACTS}\n\n${limitFacts()}\n\n${ads ? (payments ? ADS_FACTS : ADS_SOON_FACTS) : NO_ADS_FACTS}`;
   return `${RULES}\n\nThe student's first name: ${firstName || "unknown"}.${formatStudentContext(context)}\n\nFACTS ABOUT BAMBO\n${facts}`;
 }

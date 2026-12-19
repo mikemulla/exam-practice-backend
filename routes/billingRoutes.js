@@ -3,6 +3,11 @@ const express = require("express");
 
 // Paid features. Today: ₦1,000 for 30 days without ads, paid on Paystack's own page.
 // The secret key lives only in the server's environment (PAYSTACK_SECRET_KEY), never in the app.
+//
+// Test mode: while PAYSTACK_SECRET_KEY is a test key (sk_test_…), only the emails listed in
+// PAYSTACK_TEST_USERS (comma-separated) can pay, using Paystack's test cards; every other student
+// still sees "Payments open soon". Test payments are marked as tests and left out of the money totals.
+// Going live: replace the key with the live one (sk_live_…). Nothing else changes.
 const PRICE_NAIRA = 1000;
 const PERIOD_DAYS = 30;
 const DAY_MS = 86400000;
@@ -45,11 +50,22 @@ function createPaystack({ secretKey, fetchImpl = globalThis.fetch }) {
 
 function createBillingRouter({
   Payment, User = null, authenticate, authenticateAdmin, paystack = null, secretKey = "",
-  appUrl = "https://www.bamboapp.me", now = () => new Date(), price = PRICE_NAIRA, periodDays = PERIOD_DAYS,
+  appUrl = "https://www.bamboapp.me", now = () => new Date(), price = PRICE_NAIRA, periodDays = PERIOD_DAYS, testers = [],
 }) {
   const router = express.Router();
   const enabled = () => Boolean(paystack && secretKey);
+  const testMode = String(secretKey).startsWith("sk_test_");
+  const testerEmails = new Set((testers || []).map((e) => String(e).trim().toLowerCase()).filter(Boolean));
   const kobo = price * 100;
+
+  // Can this student pay? Everyone once live; only the listed testers while the key is a test key.
+  async function canPay(userId, email) {
+    if (!enabled()) return false;
+    if (!testMode) return true;
+    if (!testerEmails.size || !User) return false;
+    const e = email !== undefined ? email : (await User.findById(userId).select("email").lean())?.email;
+    return testerEmails.has(String(e || "").trim().toLowerCase());
+  }
 
   async function adFreeUntil(userId) {
     const p = await Payment.findOne({ user: userId, status: "success" }).sort({ grantedUntil: -1 }).select("grantedUntil").lean();
@@ -57,7 +73,8 @@ function createBillingRouter({
   }
   async function status(userId) {
     const until = await adFreeUntil(userId);
-    return { adFree: Boolean(until), adFreeUntil: until, priceNaira: price, periodDays, payments: enabled() };
+    const payments = await canPay(userId);
+    return { adFree: Boolean(until), adFreeUntil: until, priceNaira: price, periodDays, payments, testMode: payments && testMode };
   }
 
   // Mark a payment paid and add 30 days, starting from today or from the end of the time already bought.
@@ -103,7 +120,8 @@ function createBillingRouter({
   router.get("/admin/payments", authenticateAdmin, wrap(async (req, res) => {
     const status = ["success", "pending", "failed"].includes(req.query.status) ? req.query.status : null;
     const list = await Payment.find(status ? { status } : {}).sort({ createdAt: -1 }).limit(300).lean();
-    const all = await Payment.find({ status: "success" }).select("user amountKobo paidAt grantedUntil").lean();
+    // Test payments (made with Paystack's test cards before going live) don't count as money in.
+    const all = (await Payment.find({ status: "success" }).select("user amountKobo paidAt grantedUntil mode").lean()).filter((p) => p.mode !== "test");
     const t = now();
     const monthStart = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), 1));
     const naira = (ps) => ps.reduce((s, p) => s + (p.amountKobo || 0), 0) / 100;
@@ -115,7 +133,7 @@ function createBillingRouter({
     const umap = new Map(users.map((u) => [String(u._id), u]));
     const thisMonth = all.filter((p) => p.paidAt && new Date(p.paidAt) >= monthStart);
     res.json({
-      payments: enabled(), priceNaira: price, periodDays,
+      payments: enabled(), mode: !enabled() ? "off" : testMode ? "test" : "live", testers: testMode ? testerEmails.size : 0, priceNaira: price, periodDays,
       totals: {
         paidCount: all.length,
         revenueNaira: naira(all),
@@ -127,7 +145,7 @@ function createBillingRouter({
       list: list.map((p) => {
         const u = umap.get(String(p.user));
         return {
-          id: String(p._id), reference: p.reference, status: p.status, amountNaira: (p.amountKobo || 0) / 100, channel: p.channel,
+          id: String(p._id), reference: p.reference, status: p.status, mode: p.mode || "live", amountNaira: (p.amountKobo || 0) / 100, channel: p.channel,
           createdAt: p.createdAt, paidAt: p.paidAt, grantedUntil: p.grantedUntil, failReason: p.failReason,
           user: { id: String(p.user), name: u?.fullName || "", email: u?.email || "" },
         };
@@ -140,12 +158,13 @@ function createBillingRouter({
 
   router.post("/ad-free/start", authenticate, wrap(async (req, res) => {
     if (!enabled()) throw httpError(503, "Payments aren't open yet. Check back soon.");
+    const user = User ? await User.findById(req.userId).select("email").lean() : null;
+    if (!(await canPay(req.userId, user?.email || ""))) throw httpError(503, "Payments aren't open yet. Check back soon.");
     const recent = await Payment.find({ user: req.userId, status: "pending", createdAt: { $gte: new Date(now().getTime() - 3600000) } }).select("_id").lean();
     if (recent.length >= 6) throw httpError(429, "Too many payment attempts. Wait a little and try again.");
-    const user = User ? await User.findById(req.userId).select("email").lean() : null;
     if (!user?.email) throw httpError(400, "Your account needs an email address before you can pay.");
     const reference = `BMB-AF-${now().getTime().toString(36)}-${crypto.randomBytes(5).toString("hex")}`.toUpperCase();
-    await Payment.create({ user: req.userId, reference, amountKobo: kobo, currency: "NGN", periodDays });
+    await Payment.create({ user: req.userId, reference, amountKobo: kobo, currency: "NGN", periodDays, mode: testMode ? "test" : "live" });
     const data = await paystack.initialize({
       email: user.email, amount: kobo, currency: "NGN", reference,
       callback_url: `${appUrl}/ad-free`,
@@ -182,6 +201,7 @@ function createDefaultBillingRouter() {
     secretKey,
     paystack: secretKey ? createPaystack({ secretKey }) : null,
     appUrl: String(process.env.APP_URL || "https://www.bamboapp.me").replace(/\/+$/, ""),
+    testers: String(process.env.PAYSTACK_TEST_USERS || "").split(","),
   });
 }
 
