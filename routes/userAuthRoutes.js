@@ -160,6 +160,67 @@ router.post("/me/level", verifyUserToken, async (req, res) => {
   }
 });
 
+// Change course once every 365 days; after that, students must contact admin.
+const COURSE_CHANGE_DAYS = 365;
+const COURSE_CHANGE_MS = COURSE_CHANGE_DAYS * 24 * 60 * 60 * 1000;
+
+router.post("/me/course", verifyUserToken, async (req, res) => {
+  try {
+    const rawId = String(req.body?.courseId || "").trim();
+    if (!/^[a-f\d]{24}$/i.test(rawId)) {
+      return res.status(400).json({ message: "Please choose a valid course." });
+    }
+
+    const user = await User.findById(req.userId);
+    if (!user) return res.status(404).json({ message: "User not found" });
+
+    if (String(user.courseId) === rawId) {
+      return res.status(400).json({ message: "You are already enrolled in that course." });
+    }
+
+    const now = Date.now();
+    if (user.courseChangedAt) {
+      const changedMs = new Date(user.courseChangedAt).getTime();
+      const nextMs = changedMs + COURSE_CHANGE_MS;
+      if (now < nextMs) {
+        const nextDate = new Date(nextMs).toLocaleDateString("en-GB", {
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+        });
+        return res.status(400).json({
+          message: `You can only change your course once a year. Your next self-service change is on ${nextDate}. Please contact admin if you need help.`,
+          nextAllowedAt: new Date(nextMs).toISOString(),
+        });
+      }
+    }
+
+    const targetCourse = await Course.findById(rawId).select("name");
+    if (!targetCourse) {
+      return res.status(404).json({ message: "That course could not be found." });
+    }
+
+    user.previousCourseId = user.courseId;
+    user.courseId = targetCourse._id;
+    user.courseChangedAt = new Date(now);
+    await user.save();
+    bumpResultsVersion();
+
+    const fresh = await User.findById(user._id)
+      .populate("courseId", "name")
+      .select("-password -resetPasswordToken -resetPasswordExpires");
+
+    res.json({
+      message: `Your course has been changed to ${targetCourse.name}.`,
+      nextAllowedAt: new Date(now + COURSE_CHANGE_MS).toISOString(),
+      user: fresh,
+    });
+  } catch (error) {
+    console.error("Change course error:", error);
+    res.status(500).json({ message: "Couldn't change your course. Please try again." });
+  }
+});
+
 router.delete(
   "/:id",
   verifyAdminToken,
