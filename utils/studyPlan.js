@@ -24,6 +24,7 @@ const addDays = (day, n) => { const d = new Date(`${day}T00:00:00Z`); d.setUTCDa
 const daysBetween = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
 // The UTC instants a Lagos day starts and ends at.
 const dayRange = (day) => { const start = new Date(Date.parse(`${day}T00:00:00Z`) - LAGOS_OFFSET_MS); return { start, end: new Date(start.getTime() + 86400000) }; };
+const longDay = (day) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 const weekday = (day) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", timeZone: "UTC" });
 
 // The exam the plan works towards: the nearest one after today (on an exam day, the next one).
@@ -205,5 +206,5 @@ function autoDone(tasks, results) {
 module.exports = {
   planStamp, autoDone,
   MINUTES, MINUTE_CHOICES, WEAK_BELOW, REVISION_DAYS, MAX_TASKS, MIN_QUESTIONS,
-  lagosDay, validDay, addDays, courseOrder, daysBetween, dayRange, weekday, activeExam, topicStats, planForDay, forecast, newTopicsPerDay,
+  lagosDay, longDay, validDay, addDays, courseOrder, daysBetween, dayRange, weekday, activeExam, topicStats, planForDay, forecast, newTopicsPerDay,
 };

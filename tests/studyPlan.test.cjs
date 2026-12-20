@@ -161,10 +161,15 @@ test("the reminder speaks about the plan", () => {
 // ---------- routes ----------
 
 const clock = { t: Date.parse("2026-12-20T09:00:00Z") };
-const get = (doc, path) => path.split(".").reduce((v, k) => (v == null ? v : v[k]), doc);
+const get = (doc, path) => path.split(".").reduce((v, k) => (v == null ? v : Array.isArray(v) ? v.map((x) => x?.[k]) : v[k]), doc);
 function matches(doc, filter) {
   return Object.entries(filter).every(([key, want]) => {
     const have = get(doc, key);
+    if (Array.isArray(have)) {
+      const list = have.map((x) => String(x ?? null));
+      if (want && typeof want === "object" && "$in" in want) return want.$in.map(String).some((w) => list.includes(w));
+      return list.includes(String(want));
+    }
     if (want && typeof want === "object" && !Array.isArray(want)) {
       if ("$gte" in want && !(have >= want.$gte)) return false;
       if ("$lt" in want && !(have < want.$lt)) return false;
@@ -216,10 +221,19 @@ function setup() {
   const results = []; // { userId, topicId, subjectId, mode, score, total, createdAt }
   const Plans = collection([], ["userId"]);
   const Days = collection([], ["userId", "day"]);
-  const Users = collection([{ _id: "u1", courseId: "c1", level: 500, email: "ada@example.com", fullName: "Ada Obi" }, { _id: "u2", courseId: "c1", level: 500, email: "tunde@example.com", fullName: "Tunde" }]);
+  const Users = collection([{ _id: "u1", courseId: oid(70), level: 500, email: "ada@example.com", fullName: "Ada Obi" }, { _id: "u2", courseId: oid(70), level: 500, email: "tunde@example.com", fullName: "Tunde" }, { _id: "u3", courseId: oid(70), level: 400, email: "low@example.com", fullName: "Kemi" }]);
   const loads = [];
   const mails = [];
+  const notified = [];
+  const Events = collection([]);
+  const classSubjectIds = { [oid(1)]: [500], [oid(2)]: [500], [oid(3)]: [400] };
   const router = createStudyPlanRouter({
+    Events,
+    adminAuth: (req, res, next) => (req.get("x-admin") === "yes" ? next() : res.status(401).json({ message: "admin only" })),
+    classSubjects: async (courseId, levels) => (courseId === oid(70) ? Object.entries(classSubjectIds).filter(([, l]) => levels.includes(l[0])).map(([id]) => id) : []),
+    courseExists: async (id) => id === oid(70),
+    notify: async (event) => { notified.push(event.title); return { students: 1 }; },
+    runLater: (fn) => fn(),
     Plans, Days, Users,
     authenticate: (req, res, next) => { req.userId = req.get("x-user"); next(); },
     load: async (user, ex) => {
@@ -243,14 +257,14 @@ function setup() {
   const app = express();
   app.use(express.json());
   app.use("/api/study-plan", router);
-  return { app, Plans, Days, Users, results, list, loads, router, mails };
+  return { app, Plans, Days, Users, Events, results, list, loads, router, mails, notified };
 }
 
 async function call(app, method, path, user, body) {
   const server = app.listen(0);
   try {
     const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`, {
-      method, headers: { "content-type": "application/json", ...(user ? { "x-user": user } : {}) },
+      method, headers: { "content-type": "application/json", ...(user === "admin" ? { "x-admin": "yes" } : user ? { "x-user": user } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
     return { status: res.status, body: await res.json() };
@@ -503,4 +517,73 @@ test("routes: the email link turns study plan emails off without logging in; the
   const on = await call(app, "POST", "/api/study-plan/email-off", null, { token: emailOffToken("u1"), on: true });
   assert.equal(on.body.planEmails, true);
   assert.equal((await call(app, "POST", "/api/study-plan/run-reminders", null)).status, 401);
+});
+
+
+// ---------- class events (admin) ----------
+
+test("class events: admin sets an exam for a department and levels; only that class sees it", async () => {
+  clock.t = Date.parse("2026-12-20T09:00:00Z");
+  const { app, notified, Events } = setup();
+  const body = { title: "O&G end of posting", kind: "exam", date: "2027-01-08", courseId: oid(70), levels: [500], subjectIds: [oid(1), oid(2)], note: "Part B in the skills lab", notify: true };
+  assert.equal((await call(app, "POST", "/api/study-plan/admin/events", "u1", body)).status, 401);
+  assert.equal((await call(app, "POST", "/api/study-plan/admin/events", "admin", { ...body, levels: [] })).status, 400);
+  assert.equal((await call(app, "POST", "/api/study-plan/admin/events", "admin", { ...body, subjectIds: [oid(3)] })).status, 400);
+  assert.equal((await call(app, "POST", "/api/study-plan/admin/events", "admin", { ...body, date: "2026-12-01" })).status, 400);
+  assert.equal((await call(app, "POST", "/api/study-plan/admin/events", "admin", { ...body, endDate: "2027-01-01" })).status, 400);
+  const made = await call(app, "POST", "/api/study-plan/admin/events", "admin", body);
+  assert.equal(made.status, 201);
+  assert.equal(made.body.notifying, true);
+  assert.deepEqual(notified, ["O&G end of posting"]);
+  assert.equal(Events.docs.length, 1);
+
+  const ada = await call(app, "GET", "/api/study-plan", "u1");
+  assert.equal(ada.body.events.length, 1);
+  assert.deepEqual([ada.body.events[0].title, ada.body.events[0].daysLeft, ada.body.events[0].added], ["O&G end of posting", 19, false]);
+  assert.equal((await call(app, "GET", "/api/study-plan?brief=1", "u1")).body.nextEvent.title, "O&G end of posting");
+  assert.deepEqual((await call(app, "GET", "/api/study-plan", "u3")).body.events, []); // 400L
+  const month = await call(app, "GET", "/api/study-plan/month?month=2027-01", "u1");
+  assert.equal(month.body.events[0].date, "2027-01-08");
+});
+
+test("class events: a student adds the event to their plan once; date changes follow it", async () => {
+  clock.t = Date.parse("2026-12-20T09:00:00Z");
+  const { app, Plans } = setup();
+  const made = await call(app, "POST", "/api/study-plan/admin/events", "admin", { title: "O&G end of posting", kind: "exam", date: "2027-01-08", courseId: oid(70), levels: [500], subjectIds: [oid(1)] });
+  const id = made.body.event.id;
+  assert.equal((await call(app, "POST", "/api/study-plan/exams", "u3", { name: "O&G", date: "2027-01-08", subjectIds: [oid(1)], eventId: id })).status, 404);
+  const add = await call(app, "POST", "/api/study-plan/exams", "u1", { name: "O&G end of posting", date: "2027-01-08", subjectIds: [oid(1)], minutesPerDay: 60, eventId: id });
+  assert.equal(add.status, 201);
+  assert.equal(add.body.exam.eventId, id);
+  assert.equal((await call(app, "POST", "/api/study-plan/exams", "u1", { name: "Again", date: "2027-01-08", subjectIds: [oid(1)], eventId: id })).status, 409);
+  const page = await call(app, "GET", "/api/study-plan", "u1");
+  assert.equal(page.body.events[0].added, true);
+  assert.equal((await call(app, "GET", "/api/study-plan?brief=1", "u1")).body.nextEvent, null);
+
+  const list = await call(app, "GET", "/api/study-plan/admin/events", "admin");
+  assert.equal(list.body.events[0].inPlans, 1);
+  const moved = await call(app, "PUT", `/api/study-plan/admin/events/${id}`, "admin", { title: "O&G end of posting", kind: "exam", date: "2027-01-15", courseId: oid(70), levels: [500], subjectIds: [oid(1)] });
+  assert.equal(moved.body.updatedPlans, 1);
+  const exam = Plans.docs.find((p) => p.userId === "u1").exams[0];
+  assert.deepEqual([exam.date, exam.minutesPerDay], ["2027-01-15", 60]);
+  assert.equal((await call(app, "GET", "/api/study-plan", "u1")).body.exam.daysLeft, 26);
+
+  assert.equal((await call(app, "DELETE", `/api/study-plan/admin/events/${id}`, "admin")).status, 200);
+  assert.deepEqual((await call(app, "GET", "/api/study-plan/admin/events", "admin")).body.events, []);
+  assert.equal((await call(app, "GET", "/api/study-plan", "u1")).body.exam.name, "O&G end of posting"); // the student keeps it
+  assert.equal((await call(app, "DELETE", `/api/study-plan/admin/events/${id}`, "admin")).status, 404);
+});
+
+test("class events: an exam week shows on every day it runs, and past events leave the list", async () => {
+  clock.t = Date.parse("2026-12-20T09:00:00Z");
+  const { app } = setup();
+  await call(app, "POST", "/api/study-plan/admin/events", "admin", { title: "2nd MB", kind: "exam", date: "2026-12-21", endDate: "2026-12-24", courseId: oid(70), levels: [500] });
+  await call(app, "POST", "/api/study-plan/exams", "u1", { name: "Mine", date: "2027-01-20", subjectIds: [oid(1)] });
+  const page = await call(app, "GET", "/api/study-plan", "u1");
+  assert.deepEqual(page.body.week.map((w) => w.eventName), [null, null, "2nd MB", "2nd MB", "2nd MB", "2nd MB", null]);
+  clock.t = Date.parse("2026-12-23T09:00:00Z");
+  assert.equal((await call(app, "GET", "/api/study-plan", "u1")).body.events.length, 1); // still running
+  clock.t = Date.parse("2026-12-26T09:00:00Z");
+  assert.equal((await call(app, "GET", "/api/study-plan", "u1")).body.events.length, 0);
+  assert.equal((await call(app, "GET", "/api/study-plan/admin/events?when=past", "admin")).body.events.length, 1);
 });

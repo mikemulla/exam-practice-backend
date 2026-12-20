@@ -2,8 +2,9 @@ const express = require("express");
 const mongoose = require("mongoose");
 const StudyPlan = require("../models/StudyPlan");
 const StudyPlanDay = require("../models/StudyPlanDay");
+const ClassEvent = require("../models/ClassEvent");
 const User = require("../models/User");
-const { verifyUserToken } = require("../middleware/authMiddleware");
+const { verifyUserToken, verifyAdminToken } = require("../middleware/authMiddleware");
 const { canAccessSubject } = require("../utils/levelAccess");
 const sp = require("../utils/studyPlan");
 const { EMAIL_CHOICES, runPlanEmails, verifyEmailOffToken } = require("../utils/planEmails");
@@ -82,6 +83,35 @@ async function loadSubjects(user) {
   return subjects.map((s) => ({ id: String(s._id), name: s.name, level: s.level, practice: s.source === "practice", topics: topicCount.get(String(s._id)) || 0 }));
 }
 
+const EVENT_KINDS = ["exam", "test", "deadline", "other"];
+const KIND_LABEL = { exam: "Exam", test: "Test", deadline: "Deadline", other: "Event" };
+const LEVELS = [100, 200, 300, 400, 500, 600];
+const EVENTS_AHEAD_DAYS = 180;
+
+// Subjects of a course at some levels (admin picks an event's subjects from these).
+async function loadClassSubjects(courseId, levels) {
+  const Subject = require("../models/Subject");
+  const rows = await Subject.find({ courseId, level: { $in: levels } }).select("_id").lean();
+  return rows.map((r) => String(r._id));
+}
+async function loadCourseExists(courseId) {
+  return Boolean(await require("../models/Course").exists({ _id: courseId }));
+}
+// App notification to every student in the class who turned notifications on. Returns how many.
+async function notifyClass(event) {
+  const PushSubscription = require("../models/PushSubscription");
+  const { sendToUser, pushConfigured } = require("../utils/pushReminders");
+  if (!pushConfigured()) return { students: 0, note: "Push is not configured" };
+  const users = await User.find({ courseId: event.courseId, level: { $in: event.levels } }).select("_id").lean();
+  const subs = await PushSubscription.find({ userId: { $in: users.map((u) => u._id) } }).select("userId").lean();
+  const ids = [...new Set(subs.map((x) => String(x.userId)))];
+  const when = event.endDate ? `${sp.longDay(event.date)} to ${sp.longDay(event.endDate)}` : sp.longDay(event.date);
+  const payload = { title: `${KIND_LABEL[event.kind] || "Event"}: ${event.title}`, body: `${when}. Add it to your study plan and get a plan for every day until then.`, url: "/study-plan", tag: `bambo-event-${event._id}` };
+  let sent = 0;
+  for (const id of ids) sent += (await sendToUser({ PushSubscription }, id, payload)).sent ? 1 : 0;
+  return { students: ids.length, sent };
+}
+
 function createStudyPlanRouter({
   Plans = StudyPlan,
   Days = StudyPlanDay,
@@ -91,6 +121,12 @@ function createStudyPlanRouter({
   resultsBetween = loadResultsBetween,
   subjectsFor = loadSubjects,
   sendEmail = (...args) => require("../utils/emailClient").sendEmail(...args),
+  Events = ClassEvent,
+  adminAuth = verifyAdminToken,
+  classSubjects = loadClassSubjects,
+  courseExists = loadCourseExists,
+  notify = notifyClass,
+  runLater = (fn) => setImmediate(() => fn().catch((e) => console.error("Class event notification failed:", e))),
   env = process.env,
   now = () => new Date(),
 } = {}) {
@@ -104,7 +140,25 @@ function createStudyPlanRouter({
   const examView = (e, today) => ({
     id: String(e._id), name: e.name, date: e.date, minutesPerDay: e.minutesPerDay,
     subjectIds: (e.subjectIds || []).map(String), daysLeft: sp.daysBetween(today, e.date),
+    eventId: e.eventId ? String(e.eventId) : null,
   });
+
+  // Upcoming class events for a student (their department and level).
+  async function classEvents(user, today, plan) {
+    if (!user?.courseId || !user?.level) return [];
+    const until = sp.addDays(today, EVENTS_AHEAD_DAYS);
+    const rows = await Events.find({ courseId: user.courseId, levels: Number(user.level) }).lean();
+    const added = new Set((plan?.exams || []).filter((e) => e.eventId).map((e) => String(e.eventId)));
+    return rows
+      .filter((e) => (e.endDate || e.date) >= today && e.date <= until)
+      .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+      .slice(0, 10)
+      .map((e) => ({
+        id: String(e._id), title: e.title, kind: e.kind, date: e.date, endDate: e.endDate || null,
+        daysLeft: sp.daysBetween(today, e.date), note: e.note || "", subjectIds: (e.subjectIds || []).map(String),
+        added: added.has(String(e._id)),
+      }));
+  }
 
   // Today's tasks with what's done. Builds (and saves) today's plan if needed.
   async function today(userId, at = now()) {
@@ -179,6 +233,96 @@ function createStudyPlanRouter({
     return null;
   }
 
+  /* ---------- admin: upcoming events per department and level ---------- */
+
+  async function eventInput(body, { creating }) {
+    const title = clip(body?.title, 80);
+    if (title.length < 2) throw httpError(400, "Give the event a name, like \"O&G end of posting exam\".");
+    const kind = EVENT_KINDS.includes(body?.kind) ? body.kind : "exam";
+    const day = sp.lagosDay(now());
+    const date = String(body?.date || "");
+    if (!sp.validDay(date)) throw httpError(400, "Pick the date.");
+    if (creating && date < day) throw httpError(400, "That date has passed.");
+    if (sp.daysBetween(day, date) > 400) throw httpError(400, "Pick a date within the next year.");
+    let endDate = body?.endDate ? String(body.endDate) : null;
+    if (endDate === date) endDate = null;
+    if (endDate && (!sp.validDay(endDate) || endDate < date)) throw httpError(400, "The last day must be on or after the first day.");
+    if (endDate && sp.daysBetween(date, endDate) > 30) throw httpError(400, "An event can last at most 30 days.");
+    const courseId = String(body?.courseId || "");
+    if (!validId(courseId) || !(await courseExists(courseId))) throw httpError(400, "Pick the department.");
+    const levels = [...new Set((Array.isArray(body?.levels) ? body.levels : []).map(Number))].filter((l) => LEVELS.includes(l)).sort();
+    if (!levels.length) throw httpError(400, "Pick at least one level.");
+    const subjectIds = [...new Set((Array.isArray(body?.subjectIds) ? body.subjectIds : []).map(String))];
+    if (subjectIds.length > MAX_SUBJECTS) throw httpError(400, `Pick at most ${MAX_SUBJECTS} subjects.`);
+    if (subjectIds.length) {
+      if (!subjectIds.every(validId)) throw httpError(400, "Invalid subject.");
+      const allowed = new Set(await classSubjects(courseId, levels));
+      if (!subjectIds.every((id) => allowed.has(id))) throw httpError(400, "Those subjects must belong to this department and these levels.");
+    }
+    const note = clip(body?.note, 300);
+    return { title, kind, date, endDate, courseId, levels, subjectIds, note };
+  }
+  const adminEventView = (e, inPlans = 0) => ({
+    id: String(e._id), title: e.title, kind: e.kind, date: e.date, endDate: e.endDate || null,
+    courseId: String(e.courseId), levels: e.levels, subjectIds: (e.subjectIds || []).map(String), note: e.note || "",
+    inPlans, createdAt: e.createdAt,
+  });
+
+  router.get("/admin/events", adminAuth, wrap(async (req, res) => {
+    const day = sp.lagosDay(now());
+    const filter = {};
+    if (req.query.courseId) {
+      if (!validId(String(req.query.courseId))) throw httpError(400, "Invalid department.");
+      filter.courseId = String(req.query.courseId);
+    }
+    const when = ["upcoming", "past", "all"].includes(req.query.when) ? req.query.when : "upcoming";
+    const rows = (await Events.find(filter).lean())
+      .filter((e) => when === "all" || (when === "upcoming" ? (e.endDate || e.date) >= day : (e.endDate || e.date) < day))
+      .sort((a, b) => (when === "past" ? (a.date < b.date ? 1 : -1) : (a.date < b.date ? -1 : 1)))
+      .slice(0, 200);
+    const ids = rows.map((e) => String(e._id));
+    const plans = ids.length ? await Plans.find({ "exams.eventId": { $in: ids } }).select("exams.eventId").lean() : [];
+    const counts = new Map();
+    for (const p of plans) for (const e of p.exams || []) if (e.eventId) counts.set(String(e.eventId), (counts.get(String(e.eventId)) || 0) + 1);
+    res.json({ today: day, events: rows.map((e) => adminEventView(e, counts.get(String(e._id)) || 0)) });
+  }));
+
+  router.post("/admin/events", adminAuth, wrap(async (req, res) => {
+    const input = await eventInput(req.body, { creating: true });
+    const saved = plain(await Events.create(input));
+    let notifying = false;
+    if (req.body?.notify === true) { notifying = true; runLater(() => notify(saved)); }
+    res.status(201).json({ event: adminEventView(saved), notifying });
+  }));
+
+  router.put("/admin/events/:id", adminAuth, wrap(async (req, res) => {
+    if (!validId(req.params.id)) throw httpError(400, "Invalid event.");
+    const old = await Events.findOne({ _id: req.params.id }).lean();
+    if (!old) throw httpError(404, "That event no longer exists.");
+    const input = await eventInput(req.body, { creating: false });
+    await Events.updateOne({ _id: req.params.id }, { $set: input });
+    // Students who added it keep their own subjects and minutes; the name and date follow the event.
+    let moved = 0;
+    if (old.title !== input.title || old.date !== input.date) {
+      const plans = await Plans.find({ "exams.eventId": req.params.id }).lean();
+      for (const p of plans) {
+        const exams = p.exams.map((e) => (String(e.eventId) === req.params.id ? { ...e, name: input.title.slice(0, 60), date: input.date } : e));
+        await Plans.updateOne({ _id: p._id }, { $set: { exams } });
+        moved += 1;
+      }
+    }
+    let notifying = false;
+    if (req.body?.notify === true) { notifying = true; runLater(() => notify({ ...old, ...input, _id: old._id })); }
+    res.json({ event: adminEventView({ ...old, ...input }), updatedPlans: moved, notifying });
+  }));
+
+  router.delete("/admin/events/:id", adminAuth, wrap(async (req, res) => {
+    if (!validId(req.params.id)) throw httpError(400, "Invalid event.");
+    if (!(await Events.findOne({ _id: req.params.id }).lean())) throw httpError(404, "That event no longer exists.");
+    await Events.deleteOne({ _id: req.params.id });
+    res.json({ ok: true }); // students who added it keep the exam in their own planner
+  }));
+
   // From the link in a study plan email: no login needed, the signed link proves who it is.
   router.post("/email-off", wrap(async (req, res) => {
     let userId;
@@ -224,6 +368,8 @@ function createStudyPlanRouter({
       .sort((a, b) => (a.date < b.date ? -1 : 1))
       .map((e) => examView(e, day));
     const tasks = taskViews(doc);
+    const me = await student(req.userId);
+    const events = await classEvents(me, day, plan);
     const examToday = (plan?.exams || []).find((e) => e.date === day);
     const out = {
       today: day,
@@ -235,8 +381,12 @@ function createStudyPlanRouter({
       progress: progress(tasks),
       minuteChoices: sp.MINUTE_CHOICES,
     };
-    if (req.query.brief === "1") return res.json(out);
-    const me = await student(req.userId);
+    if (req.query.brief === "1") {
+      const next = events.find((e) => !e.added && ["exam", "test"].includes(e.kind) && e.daysLeft > 0);
+      out.nextEvent = next ? { id: next.id, title: next.title, date: next.date, daysLeft: next.daysLeft } : null;
+      return res.json(out);
+    }
+    out.events = events;
     out.reminders = { emails: plan?.emails || "countdown", email: me.email || "" };
     if (!exam) return res.json(out);
 
@@ -258,11 +408,12 @@ function createStudyPlanRouter({
     const ySettled = yDoc ? await settle(req.userId, yDoc) : null;
     const yTasks = taskViews(ySettled);
     const examDays = new Map((plan.exams || []).map((e) => [e.date, e.name]));
+    const eventOn = (d) => events.find((e) => e.date <= d && d <= (e.endDate || e.date));
     out.week = [
       { day: yesterday, weekday: sp.weekday(yesterday), kind: "past", total: yTasks.length, done: yTasks.filter((t) => t.done).length },
       { day, weekday: sp.weekday(day), kind: "today", total: tasks.length, done: out.progress.done },
       ...ahead.map((a) => ({ ...a, weekday: sp.weekday(a.day) })),
-    ].map((w) => ({ ...w, examName: examDays.get(w.day) || null }));
+    ].map((w) => ({ ...w, examName: examDays.get(w.day) || null, eventName: examDays.has(w.day) ? null : eventOn(w.day)?.title || null }));
 
     const catchUp = await catchUpFrom(req.userId, day);
     out.catchUp = catchUp ? { day: catchUp.doc.day, weekday: sp.weekday(catchUp.doc.day), count: catchUp.left.length } : null;
@@ -276,11 +427,16 @@ function createStudyPlanRouter({
     const first = `${month}-01`;
     if (!sp.validDay(first)) throw httpError(400, "Invalid month.");
     const next = sp.addDays(first, 32).slice(0, 7) + "-01";
-    const [plan, docs, results] = await Promise.all([
+    const [plan, docs, results, me] = await Promise.all([
       Plans.findOne({ userId: req.userId }).lean(),
       Days.find({ userId: req.userId, day: { $gte: first, $lt: next } }).lean(),
       resultsBetween(req.userId, sp.dayRange(first).start, sp.dayRange(next).start),
+      Users.findById(req.userId).select("courseId level").lean(),
     ]);
+    const classRows = me?.courseId ? await Events.find({ courseId: me.courseId, levels: Number(me.level) }).lean() : [];
+    const events = classRows
+      .filter((e) => e.date < next && (e.endDate || e.date) >= first)
+      .map((e) => ({ id: String(e._id), title: e.title, kind: e.kind, date: e.date, endDate: e.endDate || null }));
     const practised = new Set(results.map((r) => sp.lagosDay(new Date(r.createdAt))));
     const byDay = new Map(docs.map((d) => [d.day, d]));
     const days = [];
@@ -293,7 +449,7 @@ function createStudyPlanRouter({
       days.push({ day: d, status });
     }
     const exams = (plan?.exams || []).filter((e) => e.date >= first && e.date < next).map((e) => ({ id: String(e._id), name: e.name, date: e.date }));
-    res.json({ month, today: day, days, exams });
+    res.json({ month, today: day, days, exams, events });
   }));
 
   // Subjects the student can add to an exam (their level and earlier ones).
@@ -321,9 +477,21 @@ function createStudyPlanRouter({
     return { name, date, subjectIds: ids, minutesPerDay };
   }
 
+  // "Add to my plan" on a class event: the event must be for this student's class.
+  async function eventFor(user, eventId) {
+    if (!eventId) return null;
+    if (!validId(String(eventId))) throw httpError(400, "Invalid event.");
+    const event = await Events.findOne({ _id: String(eventId) }).lean();
+    if (!event || String(event.courseId) !== String(user.courseId) || !(event.levels || []).includes(Number(user.level))) {
+      throw httpError(404, "That event isn't for your class.");
+    }
+    return event;
+  }
+
   router.post("/exams", wrap(async (req, res) => {
     const user = await student(req.userId);
     const exam = await examInput(req.body, user);
+    const event = await eventFor(user, req.body?.eventId);
     if (!(await Plans.findOne({ userId: req.userId }).lean())) {
       try { await Plans.create({ userId: req.userId, exams: [], pinned: [] }); } catch (error) {
         if (error?.code !== 11000) throw error; // made at the same moment by another request
@@ -331,11 +499,12 @@ function createStudyPlanRouter({
     }
     const day = sp.lagosDay(now());
     const current = await Plans.findOne({ userId: req.userId }).lean();
+    if (event && (current.exams || []).some((e) => String(e.eventId) === String(event._id))) throw httpError(409, "This event is already in your planner.");
     const upcoming = (current.exams || []).filter((e) => e.date >= day);
     if (upcoming.length >= MAX_EXAMS) throw httpError(409, `You can plan for up to ${MAX_EXAMS} exams at a time.`);
     // Drop exams that ended more than a month ago, then add the new one.
     const keep = (current.exams || []).filter((e) => sp.daysBetween(e.date, day) <= KEEP_PAST_EXAM_DAYS);
-    const added = { _id: new mongoose.Types.ObjectId(), ...exam, subjectIds: exam.subjectIds.map((id) => new mongoose.Types.ObjectId(id)) };
+    const added = { _id: new mongoose.Types.ObjectId(), ...exam, subjectIds: exam.subjectIds.map((id) => new mongoose.Types.ObjectId(id)), eventId: event ? event._id : null };
     await Plans.updateOne({ userId: req.userId }, { $set: { exams: [...keep, added] } });
     res.status(201).json({ exam: examView(added, day) });
   }));

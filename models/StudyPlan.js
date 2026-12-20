@@ -8,6 +8,7 @@ const examSchema = new mongoose.Schema(
     date: { type: String, required: true }, // Lagos calendar day, "YYYY-MM-DD"
     subjectIds: [{ type: mongoose.Schema.Types.ObjectId, ref: "Subject" }],
     minutesPerDay: { type: Number, default: 45 },
+    eventId: { type: mongoose.Schema.Types.ObjectId, ref: "ClassEvent", default: null }, // added from a class event
   },
   { timestamps: true },
 );
