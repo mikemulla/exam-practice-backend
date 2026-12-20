@@ -12,11 +12,15 @@ function safeEqual(a, b) {
 const isB64url = (v, max) => typeof v === "string" && v.length > 0 && v.length <= max && /^[A-Za-z0-9_-]+=*$/.test(v);
 
 function createPushRouter(deps) {
-  const { PushSubscription, TestResult } = deps;
+  const { PushSubscription, TestResult, planFor = null, afterRun = null } = deps;
   const router = express.Router();
   let running = null;
   const run = (opts) => {
-    if (!running) running = runDailyReminders({ PushSubscription, TestResult }, opts).finally(() => { running = null; });
+    if (!running) {
+      running = runDailyReminders({ PushSubscription, TestResult, planFor }, opts)
+        .then(async (stats) => (afterRun ? { ...stats, planEmails: await afterRun(opts).catch((error) => ({ error: error.message })) } : stats))
+        .finally(() => { running = null; });
+    }
     return running;
   };
 
@@ -69,6 +73,8 @@ function createDefaultPushRouter() {
   return createPushRouter({
     PushSubscription: require("../models/PushSubscription"),
     TestResult: require("../models/TestResult"),
+    planFor: (userId, now) => require("./studyPlanRoutes").reminderFor(userId, now),
+    afterRun: (opts) => require("./studyPlanRoutes").runEmails(opts), // study plan emails go out in the same run
   });
 }
 

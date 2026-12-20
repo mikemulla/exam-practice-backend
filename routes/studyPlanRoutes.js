@@ -1,0 +1,439 @@
+const express = require("express");
+const mongoose = require("mongoose");
+const StudyPlan = require("../models/StudyPlan");
+const StudyPlanDay = require("../models/StudyPlanDay");
+const User = require("../models/User");
+const { verifyUserToken } = require("../middleware/authMiddleware");
+const { canAccessSubject } = require("../utils/levelAccess");
+const sp = require("../utils/studyPlan");
+const { EMAIL_CHOICES, runPlanEmails, verifyEmailOffToken } = require("../utils/planEmails");
+
+// Study planner (Study ▾ → Study planner). Free for everyone, no AI.
+// Never answers 403: the app signs the student out on 403.
+
+const MAX_EXAMS = 8;
+const MAX_SUBJECTS = 12;
+const MAX_PINNED = 10;
+const KEEP_PAST_EXAM_DAYS = 30;
+const CATCH_UP_DAYS = 3;
+const validId = (v) => typeof v === "string" && mongoose.isValidObjectId(v);
+const httpError = (status, message) => Object.assign(new Error(message), { status });
+const wrap = (fn) => async (req, res) => {
+  try { await fn(req, res); } catch (error) {
+    if (error.status) return res.status(error.status).json({ message: error.message });
+    console.error("Study plan error:", error);
+    res.status(500).json({ message: "Couldn't load your study plan. Please try again." });
+  }
+};
+const clip = (s, n) => String(s || "").replace(/\s+/g, " ").trim().slice(0, n);
+const plain = (d) => (d && typeof d.toObject === "function" ? d.toObject() : d);
+const words = (s) => String(s || "").toLowerCase().replace(/&/g, " and ").split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !["and", "the", "practice", "set"].includes(w));
+
+// Everything a plan is built from, read from the database. Swapped out in tests.
+async function loadPlanData(user, exam) {
+  const Subject = require("../models/Subject");
+  const Topic = require("../models/Topic");
+  const Question = require("../models/Question");
+  const QuickReview = require("../models/QuickReview");
+  const TestResult = require("../models/TestResult");
+  const EssayPaper = require("../models/EssayPaper");
+  const subjects = (await Subject.find({ _id: { $in: exam.subjectIds || [] } }).select("name courseId level").lean())
+    .filter((s) => canAccessSubject(s, user));
+  const subjectIds = subjects.map((s) => s._id);
+  const subjectNames = new Map(subjects.map((s) => [String(s._id), s.name]));
+  if (!subjectIds.length) return { stats: [], subjectNames, hasMistakes: false, essays: [] };
+  const topics = await Topic.find({ subjectId: { $in: subjectIds } }).select("name subjectId").lean();
+  const topicIds = topics.map((t) => t._id);
+  const since = new Date(Date.now() - 30 * 86400000);
+  const [counts, reviews, results, papers] = await Promise.all([
+    Question.aggregate([{ $match: { topicId: { $in: topicIds } } }, { $group: { _id: "$topicId", n: { $sum: 1 } } }]),
+    QuickReview.find({ topicId: { $in: topicIds }, isPublished: true }).select("topicId").lean(),
+    TestResult.find({ userId: user._id, subjectId: { $in: subjectIds } }).select("topicId subjectId score total mode createdAt").sort({ createdAt: -1 }).limit(2000).lean(),
+    EssayPaper.find({ courseId: user.courseId, status: "published", level: { $lte: Number(user.level) } }).select("subject exam year").lean(),
+  ]);
+  const stats = sp.topicStats({
+    topics,
+    questionCounts: new Map(counts.map((c) => [String(c._id), c.n])),
+    reviewTopicIds: reviews.map((r) => r.topicId),
+    results,
+    subjectNames,
+  });
+  const hasMistakes = results.some((r) => new Date(r.createdAt) >= since && Number(r.score) < Number(r.total));
+  // Essay papers whose subject shares a real word with one of the exam's subjects.
+  const subjectWords = subjects.map((s) => new Set(words(s.name)));
+  const essays = papers
+    .filter((p) => { const w = words(p.subject); return subjectWords.some((set) => w.some((x) => set.has(x))); })
+    .sort((a, b) => b.year - a.year)
+    .slice(0, 12)
+    .map((p) => ({ id: String(p._id), title: `${p.subject} · ${p.exam} ${p.year}` }));
+  return { stats, subjectNames, hasMistakes, essays };
+}
+
+async function loadResultsBetween(userId, start, end) {
+  return require("../models/TestResult").find({ userId, createdAt: { $gte: start, $lt: end } }).select("topicId subjectId mode createdAt").lean();
+}
+
+async function loadSubjects(user) {
+  const Subject = require("../models/Subject");
+  const Topic = require("../models/Topic");
+  const subjects = await Subject.find({ courseId: user.courseId, level: { $lte: Number(user.level) } }).select("name level source").sort({ level: -1, name: 1 }).lean();
+  const counts = await Topic.aggregate([{ $match: { subjectId: { $in: subjects.map((s) => s._id) } } }, { $group: { _id: "$subjectId", n: { $sum: 1 } } }]);
+  const topicCount = new Map(counts.map((c) => [String(c._id), c.n]));
+  return subjects.map((s) => ({ id: String(s._id), name: s.name, level: s.level, practice: s.source === "practice", topics: topicCount.get(String(s._id)) || 0 }));
+}
+
+function createStudyPlanRouter({
+  Plans = StudyPlan,
+  Days = StudyPlanDay,
+  Users = User,
+  authenticate = verifyUserToken,
+  load = loadPlanData,
+  resultsBetween = loadResultsBetween,
+  subjectsFor = loadSubjects,
+  sendEmail = (...args) => require("../utils/emailClient").sendEmail(...args),
+  env = process.env,
+  now = () => new Date(),
+} = {}) {
+  const router = express.Router();
+
+  const student = async (userId) => {
+    const user = await Users.findById(userId).select("courseId level email").lean();
+    if (!user) throw httpError(404, "Account not found.");
+    return user;
+  };
+  const examView = (e, today) => ({
+    id: String(e._id), name: e.name, date: e.date, minutesPerDay: e.minutesPerDay,
+    subjectIds: (e.subjectIds || []).map(String), daysLeft: sp.daysBetween(today, e.date),
+  });
+
+  // Today's tasks with what's done. Builds (and saves) today's plan if needed.
+  async function today(userId, at = now()) {
+    const day = sp.lagosDay(at);
+    const plan = await Plans.findOne({ userId }).lean();
+    const exam = plan && sp.activeExam(plan.exams, day);
+    if (!exam) return { plan, exam: null, day, doc: null };
+    const stamp = sp.planStamp(exam, plan.pinned);
+    let doc = await Days.findOne({ userId, day }).lean();
+    let data = null;
+    if (!doc || doc.stamp !== stamp) {
+      const user = await student(userId);
+      data = await load(user, exam);
+      const tasks = sp.planForDay({ exam, today: day, stats: data.stats, pinned: plan.pinned, hasMistakes: data.hasMistakes, subjectNames: data.subjectNames, essays: data.essays });
+      if (doc) {
+        // Settings changed: rebuild, but keep ticks and tasks moved here from earlier days.
+        const carried = (doc.tasks || []).filter((t) => t.carried && !tasks.some((x) => x.key === t.key));
+        const all = [...tasks, ...carried];
+        const keys = new Set(all.map((t) => t.key));
+        doc = plain(await Days.findOneAndUpdate(
+          { userId, day },
+          { $set: { examId: String(exam._id), examName: exam.name, stamp, tasks: all, done: (doc.done || []).filter((k) => keys.has(k)) } },
+          { new: true },
+        ));
+      } else {
+        try {
+          doc = plain(await Days.create({ userId, day, examId: String(exam._id), examName: exam.name, stamp, tasks, done: [] }));
+        } catch (error) {
+          if (error?.code !== 11000) throw error;
+          doc = await Days.findOne({ userId, day }).lean(); // built at the same moment by another request
+        }
+      }
+    }
+    doc = await settle(userId, doc);
+    return { plan, exam, day, doc, data };
+  }
+
+  // Works out which tasks the student's tests finished, and saves whether the day is complete.
+  async function settle(userId, doc) {
+    if (!doc) return doc;
+    const { start, end } = sp.dayRange(doc.day);
+    const auto = [...sp.autoDone(doc.tasks, await resultsBetween(userId, start, end))];
+    const done = new Set([...(doc.done || []), ...auto]);
+    const complete = doc.tasks.length > 0 && doc.tasks.every((t) => done.has(t.key));
+    const sameAuto = auto.length === (doc.autoDone || []).length && auto.every((k) => doc.autoDone.includes(k));
+    if (complete !== Boolean(doc.completedAt) || !sameAuto) {
+      const set = { autoDone: auto, completedAt: complete ? doc.completedAt || now() : null };
+      await Days.updateOne({ _id: doc._id }, { $set: set });
+      doc = { ...doc, ...set };
+    }
+    return doc;
+  }
+
+  const taskViews = (doc) => {
+    const done = new Set([...(doc?.done || []), ...(doc?.autoDone || [])]);
+    const auto = new Set(doc?.autoDone || []);
+    return (doc?.tasks || []).map((t) => ({ ...t, done: done.has(t.key), doneByTest: auto.has(t.key) }));
+  };
+  const progress = (tasks) => ({ total: tasks.length, done: tasks.filter((t) => t.done).length, minutes: tasks.reduce((n, t) => n + (t.minutes || 0), 0) });
+
+  // The most recent earlier day (within CATCH_UP_DAYS) that has unfinished tasks to move.
+  async function catchUpFrom(userId, day) {
+    const earliest = sp.addDays(day, -CATCH_UP_DAYS);
+    const past = (await Days.find({ userId, day: { $gte: earliest, $lt: day } }).sort({ day: -1 }).lean())
+      .sort((a, b) => (a.day < b.day ? 1 : -1));
+    for (const d of past) {
+      if (d.carriedAt || d.completedAt) continue;
+      const settled = await settle(userId, d);
+      const left = taskViews(settled).filter((t) => !t.done);
+      if (left.length) return { doc: settled, left };
+    }
+    return null;
+  }
+
+  // From the link in a study plan email: no login needed, the signed link proves who it is.
+  router.post("/email-off", wrap(async (req, res) => {
+    let userId;
+    try { userId = verifyEmailOffToken(req.body?.token); } catch {
+      throw httpError(400, "This link is invalid or has expired. You can change study plan emails in the Study planner after logging in.");
+    }
+    const emails = req.body?.on === true ? "countdown" : "off";
+    await Plans.updateOne({ userId }, { $set: { emails } });
+    res.json({ ok: true, planEmails: emails !== "off" });
+  }));
+
+  // For an outside scheduler at 7pm Lagos time (the push run also sends these).
+  router.post("/run-reminders", wrap(async (req, res) => {
+    const secret = env.PUSH_CRON_SECRET;
+    const given = String(req.get("x-cron-secret") || "");
+    if (!secret || secret.length < 16 || given.length !== secret.length || !require("crypto").timingSafeEqual(Buffer.from(given), Buffer.from(secret))) {
+      throw httpError(401, "Wrong scheduler secret.");
+    }
+    res.json(await router.runEmails({ now: now() }));
+  }));
+
+  router.use(authenticate);
+
+  // Reminder settings (the 7pm app notification is turned on per browser, in the page).
+  router.put("/settings", wrap(async (req, res) => {
+    const emails = String(req.body?.emails || "");
+    if (!EMAIL_CHOICES.includes(emails)) throw httpError(400, "Pick how often to get study plan emails.");
+    if (!(await Plans.findOne({ userId: req.userId }).lean())) {
+      try { await Plans.create({ userId: req.userId, exams: [], pinned: [], emails }); } catch (error) {
+        if (error?.code !== 11000) throw error;
+      }
+    }
+    await Plans.updateOne({ userId: req.userId }, { $set: { emails } });
+    res.json({ emails });
+  }));
+
+  // Full planner page. ?brief=1 for the dashboard card (today and the countdown only).
+  router.get("/", wrap(async (req, res) => {
+    const at = now();
+    const { plan, exam, day, doc, data: built } = await today(req.userId, at);
+    const exams = [...(plan?.exams || [])]
+      .filter((e) => sp.daysBetween(e.date, day) <= KEEP_PAST_EXAM_DAYS)
+      .sort((a, b) => (a.date < b.date ? -1 : 1))
+      .map((e) => examView(e, day));
+    const tasks = taskViews(doc);
+    const examToday = (plan?.exams || []).find((e) => e.date === day);
+    const out = {
+      today: day,
+      weekday: sp.weekday(day),
+      exam: exam ? examView(exam, day) : null,
+      examToday: examToday ? { id: String(examToday._id), name: examToday.name } : null,
+      exams,
+      tasks,
+      progress: progress(tasks),
+      minuteChoices: sp.MINUTE_CHOICES,
+    };
+    if (req.query.brief === "1") return res.json(out);
+    const me = await student(req.userId);
+    out.reminders = { emails: plan?.emails || "countdown", email: me.email || "" };
+    if (!exam) return res.json(out);
+
+    const data = built || await load(me, exam);
+    const practised = data.stats.filter((t) => t.attempts > 0).length;
+    out.coverage = { practised, total: data.stats.length };
+    const pinned = new Set((plan.pinned || []).map(String));
+    out.priority = data.stats
+      .filter((t) => t.attempts === 0 || t.lastPct < sp.WEAK_BELOW)
+      .sort((a, b) => (a.attempts === 0) - (b.attempts === 0) || (a.lastPct ?? 0) - (b.lastPct ?? 0))
+      .slice(0, 8)
+      .map((t) => ({ topicId: t.topicId, name: t.name, subjectName: t.subjectName, lastPct: t.lastPct, attempts: t.attempts, pinned: pinned.has(t.topicId), inToday: tasks.some((x) => x.topicId === t.topicId) }));
+    out.pinned = data.stats.filter((t) => pinned.has(t.topicId)).map((t) => ({ topicId: t.topicId, name: t.name }));
+
+    // Week strip: yesterday, today and the next five days.
+    const ahead = sp.forecast({ exam, today: day, stats: data.stats, days: 5 });
+    const yesterday = sp.addDays(day, -1);
+    const yDoc = await Days.findOne({ userId: req.userId, day: yesterday }).lean();
+    const ySettled = yDoc ? await settle(req.userId, yDoc) : null;
+    const yTasks = taskViews(ySettled);
+    const examDays = new Map((plan.exams || []).map((e) => [e.date, e.name]));
+    out.week = [
+      { day: yesterday, weekday: sp.weekday(yesterday), kind: "past", total: yTasks.length, done: yTasks.filter((t) => t.done).length },
+      { day, weekday: sp.weekday(day), kind: "today", total: tasks.length, done: out.progress.done },
+      ...ahead.map((a) => ({ ...a, weekday: sp.weekday(a.day) })),
+    ].map((w) => ({ ...w, examName: examDays.get(w.day) || null }));
+
+    const catchUp = await catchUpFrom(req.userId, day);
+    out.catchUp = catchUp ? { day: catchUp.doc.day, weekday: sp.weekday(catchUp.doc.day), count: catchUp.left.length } : null;
+    res.json(out);
+  }));
+
+  // Month view: which days the plan was finished, practised, or missed. ?month=YYYY-MM
+  router.get("/month", wrap(async (req, res) => {
+    const day = sp.lagosDay(now());
+    const month = /^\d{4}-\d{2}$/.test(String(req.query.month || "")) ? req.query.month : day.slice(0, 7);
+    const first = `${month}-01`;
+    if (!sp.validDay(first)) throw httpError(400, "Invalid month.");
+    const next = sp.addDays(first, 32).slice(0, 7) + "-01";
+    const [plan, docs, results] = await Promise.all([
+      Plans.findOne({ userId: req.userId }).lean(),
+      Days.find({ userId: req.userId, day: { $gte: first, $lt: next } }).lean(),
+      resultsBetween(req.userId, sp.dayRange(first).start, sp.dayRange(next).start),
+    ]);
+    const practised = new Set(results.map((r) => sp.lagosDay(new Date(r.createdAt))));
+    const byDay = new Map(docs.map((d) => [d.day, d]));
+    const days = [];
+    for (let d = first; d < next; d = sp.addDays(d, 1)) {
+      const doc = byDay.get(d);
+      let status = null;
+      if (doc && doc.completedAt) status = "done";
+      else if (doc && d < day) status = practised.has(d) ? "partial" : "missed";
+      else if (practised.has(d)) status = "practised";
+      days.push({ day: d, status });
+    }
+    const exams = (plan?.exams || []).filter((e) => e.date >= first && e.date < next).map((e) => ({ id: String(e._id), name: e.name, date: e.date }));
+    res.json({ month, today: day, days, exams });
+  }));
+
+  // Subjects the student can add to an exam (their level and earlier ones).
+  router.get("/subjects", wrap(async (req, res) => {
+    const user = await student(req.userId);
+    res.json({ level: user.level, subjects: await subjectsFor(user) });
+  }));
+
+  async function examInput(body, user) {
+    const name = clip(body?.name, 60);
+    if (name.length < 2) throw httpError(400, "Give the exam a name, like \"O&G end of posting\".");
+    const date = String(body?.date || "");
+    const day = sp.lagosDay(now());
+    if (!sp.validDay(date)) throw httpError(400, "Pick the exam date.");
+    if (date < day) throw httpError(400, "That date has passed. Pick a date from today on.");
+    if (sp.daysBetween(day, date) > 400) throw httpError(400, "Pick a date within the next year.");
+    const ids = [...new Set((Array.isArray(body?.subjectIds) ? body.subjectIds : []).map(String))];
+    if (!ids.length) throw httpError(400, "Pick at least one subject this exam covers.");
+    if (ids.length > MAX_SUBJECTS) throw httpError(400, `Pick at most ${MAX_SUBJECTS} subjects.`);
+    if (!ids.every(validId)) throw httpError(400, "Invalid subject.");
+    const allowed = new Set((await subjectsFor(user)).map((s) => s.id));
+    if (!ids.every((id) => allowed.has(id))) throw httpError(400, "One of those subjects isn't available for your course and level.");
+    const minutes = Number(body?.minutesPerDay);
+    const minutesPerDay = sp.MINUTE_CHOICES.includes(minutes) ? minutes : 45;
+    return { name, date, subjectIds: ids, minutesPerDay };
+  }
+
+  router.post("/exams", wrap(async (req, res) => {
+    const user = await student(req.userId);
+    const exam = await examInput(req.body, user);
+    if (!(await Plans.findOne({ userId: req.userId }).lean())) {
+      try { await Plans.create({ userId: req.userId, exams: [], pinned: [] }); } catch (error) {
+        if (error?.code !== 11000) throw error; // made at the same moment by another request
+      }
+    }
+    const day = sp.lagosDay(now());
+    const current = await Plans.findOne({ userId: req.userId }).lean();
+    const upcoming = (current.exams || []).filter((e) => e.date >= day);
+    if (upcoming.length >= MAX_EXAMS) throw httpError(409, `You can plan for up to ${MAX_EXAMS} exams at a time.`);
+    // Drop exams that ended more than a month ago, then add the new one.
+    const keep = (current.exams || []).filter((e) => sp.daysBetween(e.date, day) <= KEEP_PAST_EXAM_DAYS);
+    const added = { _id: new mongoose.Types.ObjectId(), ...exam, subjectIds: exam.subjectIds.map((id) => new mongoose.Types.ObjectId(id)) };
+    await Plans.updateOne({ userId: req.userId }, { $set: { exams: [...keep, added] } });
+    res.status(201).json({ exam: examView(added, day) });
+  }));
+
+  router.put("/exams/:id", wrap(async (req, res) => {
+    if (!validId(req.params.id)) throw httpError(400, "Invalid exam.");
+    const user = await student(req.userId);
+    const plan = await Plans.findOne({ userId: req.userId }).lean();
+    const old = plan?.exams?.find((e) => String(e._id) === req.params.id);
+    if (!old) throw httpError(404, "That exam isn't in your planner.");
+    const exam = await examInput(req.body, user);
+    const updated = { ...old, ...exam, subjectIds: exam.subjectIds.map((id) => new mongoose.Types.ObjectId(id)) };
+    await Plans.updateOne({ userId: req.userId }, { $set: { exams: plan.exams.map((e) => (String(e._id) === req.params.id ? updated : e)) } });
+    res.json({ exam: examView(updated, sp.lagosDay(now())) });
+  }));
+
+  router.delete("/exams/:id", wrap(async (req, res) => {
+    if (!validId(req.params.id)) throw httpError(400, "Invalid exam.");
+    const plan = await Plans.findOne({ userId: req.userId }).lean();
+    if (!plan?.exams?.some((e) => String(e._id) === req.params.id)) throw httpError(404, "That exam isn't in your planner.");
+    await Plans.updateOne({ userId: req.userId }, { $set: { exams: plan.exams.filter((e) => String(e._id) !== req.params.id) } });
+    // Today's plan for that exam goes with it; earlier days stay for the calendar.
+    const day = sp.lagosDay(now());
+    await Days.deleteOne({ userId: req.userId, day, examId: req.params.id, completedAt: null });
+    res.json({ ok: true });
+  }));
+
+  // Tick or untick one of today's tasks.
+  router.put("/today/:key", wrap(async (req, res) => {
+    const key = String(req.params.key || "");
+    const { doc } = await today(req.userId);
+    if (!doc || !doc.tasks.some((t) => t.key === key)) throw httpError(404, "That task isn't in today's plan.");
+    const done = req.body?.done !== false;
+    await Days.updateOne({ _id: doc._id }, done ? { $addToSet: { done: key } } : { $pull: { done: key } });
+    const after = await settle(req.userId, await Days.findOne({ _id: doc._id }).lean());
+    const tasks = taskViews(after);
+    res.json({ tasks, progress: progress(tasks), completed: Boolean(after.completedAt) });
+  }));
+
+  // "Missed a day? Move to today": brings an earlier day's unfinished tasks into today.
+  router.post("/catch-up", wrap(async (req, res) => {
+    const { doc } = await today(req.userId);
+    if (!doc) throw httpError(404, "Add an exam first.");
+    const found = await catchUpFrom(req.userId, doc.day);
+    if (!found) throw httpError(409, "Nothing left over to move.");
+    const have = new Set(doc.tasks.map((t) => t.key));
+    const moved = found.left.filter((t) => !have.has(t.key)).map(({ done, doneByTest, ...t }) => ({ ...t, carried: found.doc.day }));
+    await Days.updateOne({ _id: found.doc._id, carriedAt: null }, { $set: { carriedAt: now() } });
+    if (moved.length) await Days.updateOne({ _id: doc._id }, { $push: { tasks: { $each: moved } } });
+    const after = await settle(req.userId, await Days.findOne({ _id: doc._id }).lean());
+    const tasks = taskViews(after);
+    res.json({ moved: moved.length, tasks, progress: progress(tasks) });
+  }));
+
+  // "Add to plan" for a topic (it's put in every day's plan until they remove it).
+  router.post("/pinned", wrap(async (req, res) => {
+    const topicId = String(req.body?.topicId || "");
+    if (!validId(topicId)) throw httpError(400, "Invalid topic.");
+    const plan = await Plans.findOne({ userId: req.userId }).lean();
+    if (!plan) throw httpError(404, "Add an exam first.");
+    const pinned = (plan.pinned || []).map(String);
+    if (!pinned.includes(topicId)) {
+      if (pinned.length >= MAX_PINNED) throw httpError(409, `You can add up to ${MAX_PINNED} topics. Remove one first.`);
+      await Plans.updateOne({ userId: req.userId }, { $set: { pinned: [...pinned, topicId] } });
+    }
+    res.json({ ok: true });
+  }));
+
+  router.delete("/pinned/:topicId", wrap(async (req, res) => {
+    const plan = await Plans.findOne({ userId: req.userId }).lean();
+    if (plan) await Plans.updateOne({ userId: req.userId }, { $set: { pinned: (plan.pinned || []).map(String).filter((id) => id !== req.params.topicId) } });
+    res.json({ ok: true });
+  }));
+
+  // For the 7pm reminder: what's left on today's plan (null when there's no plan).
+  router.reminderFor = async (userId, at) => {
+    const { exam, day, doc } = await today(userId, at);
+    if (!exam || !doc?.tasks?.length) return null;
+    const left = taskViews(doc).filter((t) => !t.done);
+    return {
+      examName: exam.name, daysLeft: sp.daysBetween(day, exam.date), total: doc.tasks.length, left: left.length, next: left[0]?.title || "",
+      tasksLeft: left.map((t) => ({ title: t.title, detail: t.detail, link: t.link })),
+    };
+  };
+
+  // The study plan emails (see utils/planEmails.js).
+  router.runEmails = (opts = {}) => runPlanEmails({ Plans, Users, sendEmail, reminderFor: router.reminderFor }, { now: now(), ...opts });
+
+  return router;
+}
+
+let defaultRouter = null;
+function createDefaultStudyPlanRouter() {
+  if (!defaultRouter) defaultRouter = createStudyPlanRouter();
+  return defaultRouter;
+}
+// The 7pm reminder asks these. Safe to call before the router is mounted.
+const reminderFor = (userId, at) => createDefaultStudyPlanRouter().reminderFor(userId, at);
+const runEmails = (opts) => createDefaultStudyPlanRouter().runEmails(opts);
+
+module.exports = { createStudyPlanRouter, createDefaultStudyPlanRouter, reminderFor, runEmails, loadPlanData };

@@ -18,6 +18,7 @@ const aiPictureSchema = new mongoose.Schema(
     stage: { type: String, default: "planning" }, // planning | drawing | checking | redrawing | done
     failReason: { type: String, default: "" }, // refused | blocked | inaccurate | error | stuck
     failMessage: { type: String, default: "" },
+    errorDetail: { type: String, default: "" }, // for admin only: what the AI service said (keys redacted)
     data: { type: String, select: false }, // base64
     contentType: { type: String, default: "" },
     size: { type: Number, default: 0 },

@@ -1,6 +1,8 @@
 // Daily reminder notifications (web push).
 // At 7pm Lagos time, every student who turned reminders on and has not practised today
 // gets one notification, mentioning their streak if they have one.
+// Students with a study plan hear about the plan instead: until today's plan is finished
+// (even if they practised), and not at all once it's finished.
 // Needs VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT in the environment.
 
 const webpush = require("web-push");
@@ -59,6 +61,18 @@ function reminderMessage(streak, now) {
   return { title: "Time for a quick practice", body: pick, url: "/user-dashboard", tag: "bambo-daily" };
 }
 
+// plan: { examName, daysLeft, total, left, next } from the study planner.
+function planMessage(plan) {
+  const days = plan.daysLeft === 1 ? "1 day" : `${plan.daysLeft} days`;
+  const started = plan.left < plan.total;
+  return {
+    title: started ? `Nearly there: ${plan.left} of ${plan.total} tasks left today` : `Today's plan: ${plan.total} task${plan.total === 1 ? "" : "s"}`,
+    body: `${days} to ${plan.examName}.${plan.next ? ` Next: ${plan.next}.` : ""}`,
+    url: "/study-plan",
+    tag: "bambo-daily",
+  };
+}
+
 async function sendTo(sub, payload, PushSubscription) {
   try {
     await webpush.sendNotification(
@@ -81,7 +95,7 @@ async function sendTo(sub, payload, PushSubscription) {
 }
 
 // Sends today's reminders. Safe to call more than once a day: each browser gets at most one.
-async function runDailyReminders({ PushSubscription, TestResult }, { now = new Date() } = {}) {
+async function runDailyReminders({ PushSubscription, TestResult, planFor = null }, { now = new Date() } = {}) {
   const stats = { considered: 0, sent: 0, skippedPractised: 0, removed: 0, failed: 0 };
   if (!ensureVapid()) return { ...stats, note: "Push is not configured" };
   const today = lagosDay(now);
@@ -99,13 +113,14 @@ async function runDailyReminders({ PushSubscription, TestResult }, { now = new D
     stats.considered += list.length;
     const results = await TestResult.find({ userId, createdAt: { $gte: since } }, { createdAt: 1 }).lean();
     const practisedToday = results.some((r) => new Date(r.createdAt) >= startOfToday);
-    if (practisedToday) {
+    const plan = planFor ? await planFor(userId, now).catch(() => null) : null;
+    if (plan ? plan.left === 0 : practisedToday) {
       stats.skippedPractised += list.length;
       await PushSubscription.updateMany({ _id: { $in: list.map((s) => s._id) } }, { $set: { lastSentDay: today } });
       continue;
     }
     const streak = streakFrom(results.map((r) => new Date(r.createdAt).toISOString().slice(0, 10)), now);
-    const payload = reminderMessage(streak, now);
+    const payload = plan ? planMessage(plan) : reminderMessage(streak, now);
     for (const sub of list) {
       const outcome = await sendTo(sub, payload, PushSubscription);
       if (outcome === "sent") {
@@ -134,4 +149,4 @@ async function sendTest({ PushSubscription }, userId) {
   return sendToUser({ PushSubscription }, userId, { title: "Reminders are on", body: "You'll hear from Bambo at 7pm on days you haven't practised.", url: "/user-dashboard", tag: "bambo-test" });
 }
 
-module.exports = { pushConfigured, runDailyReminders, sendTest, sendToUser, isReminderWindow, lagosDay, streakFrom, reminderMessage };
+module.exports = { pushConfigured, runDailyReminders, sendTest, sendToUser, isReminderWindow, lagosDay, streakFrom, reminderMessage, planMessage };

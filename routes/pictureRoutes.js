@@ -18,6 +18,8 @@ const USER_DAILY_NEW = 10;
 const dayOf = (now) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(now);
 const validId = (v) => typeof v === "string" && mongoose.isValidObjectId(v);
 const clip = (s, n) => { const t = String(s || "").replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+// Error text from the AI services, safe to show in admin: anything that looks like a key is hidden.
+const redact = (text) => String(text || "").replace(/\b(sk|key|AIza)[-_A-Za-z0-9*]{6,}/g, "[key hidden]").slice(0, 400);
 const envNumber = (env, name, fallback) => { const n = Number(env[name]); return Number.isFinite(n) && n > 0 ? n : fallback; };
 
 // The material a picture is drawn from. Shared pictures (`key`) never include anything personal.
@@ -160,14 +162,15 @@ function createPictureRouter({
           },
         });
       } else {
-        if (result.error) console.error("Picture job error:", result.error);
+        if (result.error) console.error("Picture job error:", redact(result.error));
         await failPicture(id, result.reason, result.message, {
-          costUsd: tally.cost, ...(result.brief ? { brief: result.brief } : {}), ...(result.check ? { check: result.check } : {}),
+          costUsd: tally.cost, errorDetail: redact(result.error),
+          ...(result.brief ? { brief: result.brief } : {}), ...(result.check ? { check: result.check } : {}),
         });
       }
     } catch (error) {
       console.error("Picture job crashed:", error);
-      await failPicture(id, "error", "Dr. Bo couldn't finish the picture. Your credits are back; please try again later.", { costUsd: tally.cost }).catch(() => {});
+      await failPicture(id, "error", "Dr. Bo couldn't finish the picture. Your credits are back; please try again later.", { costUsd: tally.cost, errorDetail: redact(error.message) }).catch(() => {});
     }
   }
 
@@ -228,7 +231,7 @@ function createPictureRouter({
       const page = Math.max(1, Number(req.query.page) || 1);
       const rows = await Picture.find(query).select("-data").sort({ createdAt: -1 }).skip((page - 1) * 30).limit(30).lean();
       const total = await Picture.countDocuments(query);
-      res.json({ pictures: rows.map((p) => ({ ...publicPicture(p), sourceRef: p.sourceRef, size: p.size, costUsd: p.costUsd, attempts: p.attempts, check: p.check, brief: p.brief, reports: p.reports, unlocks: p.unlocks, createdAt: p.createdAt, hidden: p.hidden })), total, page });
+      res.json({ pictures: rows.map((p) => ({ ...publicPicture(p), sourceRef: p.sourceRef, size: p.size, costUsd: p.costUsd, attempts: p.attempts, check: p.check, brief: p.brief, reports: p.reports, errorDetail: p.errorDetail || "", unlocks: p.unlocks, createdAt: p.createdAt, hidden: p.hidden })), total, page });
     } catch (error) { respond(error, res); }
   });
 
