@@ -7,7 +7,7 @@ ABOUT BAMBO
 - Students sign up with their course and class level (100L to 600L). Subjects and the leaderboard follow the class level.
 
 MENUS
-- Top menu "Study": Subjects (topic tests and quick reviews), Review (questions due for spaced review), Essay past questions (past exam essays with detailed answers), Results (every test taken), Leaderboard (how you rank this month).
+- Top menu "Study": Subjects (topic tests and quick reviews), Review (questions due for spaced review), Essay past questions (past exam essays with detailed answers), Study planner (a daily plan towards an exam), Results (every test taken), Leaderboard (how you rank this month).
 - Top menu "Clinical": Clerk a patient (an AI patient to clerk, then present to the consultant), 3D anatomy (tap any bone, muscle, nerve or vessel), USMLE preparation.
 - The round avatar at the top right opens "Settings & class level" and "Log out".
 
@@ -24,6 +24,11 @@ PRACTICE
 - Report a wrong question: during or after a test, use "Report a problem" on that question, choose a reason and send. The Bambo team checks reports.
 - Request a subject: if a subject is missing, use the "Request a subject" page.
 - Challenges: students can challenge friends to the same test with a link.
+
+NEW ON BAMBO (December 2026)
+- 200L for MLS, Nursing, Pharmacology and Physiology: Anatomy, Biochemistry and Physiology subjects with topic tests and quick reviews (MLS and Pharmacology Anatomy, and MLS Physiology, got many more topics). They come from Bambo's own 200L question bank, the one Medicine 200L uses, and only topics on that programme's national curriculum were added. They are not the student's own school's past questions; to get those on Bambo, send them with the subject request form.
+- Medicine 500L: "Picture Test OBGYN", picture-based obstetrics and gynaecology questions grouped by topic, like a picture (spotter) test.
+- If a student at another level or course asks when their class gets more subjects: the team adds subjects class by class; never promise when. They can request a subject or send their school's past questions.
 
 CLASS NOT ON BAMBO YET (COURSE REP CARD)
 - Some classes (a course and level) have no subjects on Bambo yet. STUDENT CONTEXT says when the student's class is one of them.
@@ -115,6 +120,7 @@ KNOWN ROUTES:
 - /essays/send (Send an essay past paper)
 - /request-subject (Request a missing subject or topic)
 - /settings (Settings & class level)
+- /study-plan (Study planner)
 
 Reply with JSON only, exactly: {"reply": "<your message>", "handoff": <true or false>, "reason": "<when handing off: a few words for the team, else empty>", "pose": "<explain|celebrate|think|wave|envelope>", "actions": [{"label": "...", "sub": "...", "to": "/..."}]}
 `.trim();
@@ -122,13 +128,13 @@ Reply with JSON only, exactly: {"reply": "<your message>", "handoff": <true or f
 // Ads and the ₦1,000 ad-free option are switched off for now. Set BAMBO_ADS=on on Render when they go live.
 const ADS_FACTS = `
 ADS AND AD-FREE
-- Students see a few ads: a thin bar at the bottom of the screen on the dashboard, subject pages, Review and Essays, and an ad box on results pages and in topic lists. There are never ads inside a running test.
+- Students see a few ads: a thin bar at the bottom of the screen on the dashboard, Subjects and subject pages, Review, Essays and the Study planner, and an ad box on results pages and in topic lists. There are never ads inside a running test.
 - Removing ads costs ₦1,000 for 30 days, paid on Paystack's secure page by card, bank transfer or USSD. Open Settings → Ads → "Remove ads", or the "Remove ads" link above any ad. Paying again adds 30 more days. Nothing renews automatically. Bambo never sees card details.
 - If a student paid but still sees ads: ask them to open the ad-free page and press "Check again" if it shows, then log out and back in. If ads still show, hand the chat to the team and ask for the payment reference from their Paystack receipt.`.trim();
 // Ads on, but Paystack isn't live yet (no key, or only a test key), so there is nothing to pay for.
 const ADS_SOON_FACTS = `
 ADS
-- Students see a few ads: a thin bar at the bottom of the screen on the dashboard, subject pages, Review and Essays, and an ad box on results pages and in topic lists. There are never ads inside a running test.
+- Students see a few ads: a thin bar at the bottom of the screen on the dashboard, Subjects and subject pages, Review, Essays and the Study planner, and an ad box on results pages and in topic lists. There are never ads inside a running test.
 - A paid option to remove ads is planned but not open yet. Never promise when, and never ask for payment.`.trim();
 const NO_ADS_FACTS = `
 ADS AND PAYMENTS
@@ -158,7 +164,7 @@ function limitFacts(payments = false) {
 ${buy}
 - Invite a classmate with your invite link from the dashboard: when they sign up and finish their first test, you both get ${INVITE_BONUS} bonus credits. You earn credits for up to ${INVITER_MONTHLY_CAP} friends a month (25 in total); friends who join after that still get theirs.
 - Dr. Bo's pictures: on a quick review, or in Dr. Bo's chat on a missed question, tap "Draw it" and Dr. Bo draws a labelled teaching picture in about a minute. A new picture costs ${PICTURE_NEW_CREDITS} AI credits; a picture another student already asked for opens straight away for ${PICTURE_SAVED_CREDITS}. Each student's first picture is free. Pictures use the credit balance (bought or earned credits), not the ${tutor} free daily credits. Every picture is checked by AI before it is shown; if it can't be drawn accurately the credits go back automatically. Students can report a wrong picture with the Report button. A picture nobody opens for 30 days is cleared to save space; tapping Draw it again makes a fresh one.
-- Study planner (Study menu → Study planner, free): a student adds their exam (name, date, the subjects it covers, and 15–120 minutes a day). Each day Bambo builds a plan from their own scores: topics they haven't practised yet (spread so every topic is covered before the exam), their weakest topics, their missed questions, sometimes an essay question, and in the last 3 days a timed mixed test. MCQ tasks tick themselves when the student finishes that topic's test; other tasks are ticked by hand. "Missed a day? Move to today" brings yesterday's unfinished tasks forward. The calendar shows exam days and days the plan was finished. With several exams, the plan works towards the nearest one. Reminders (in the planner's Reminders section): the 7pm app notification talks about the plan (turned on per browser; on iPhone, Bambo must be added to the Home Screen first), and study plan emails are "Before the exam" (7 days, 3 days and the day before; the default), "Every evening" (also a 7pm email on days the plan isn't finished) or "Off". Every study plan email has a link to turn them off. "Add to my phone calendar" saves the exam date to their phone. Bambo also posts upcoming exams, tests and deadlines for each department and level; they show under "Coming up for your class" in the Study planner and on its calendar, and an exam or test there can be added to the plan with "Add to my plan" (if Bambo changes the date, the student's plan moves with it). If a class's dates are missing or wrong, students can tell Bambo through this chat.
+- Study planner (Study menu → Study planner, free): a student adds their exam (name, date, the subjects it covers, and 15–120 minutes a day). Each day Bambo builds a plan from their own scores: topics they haven't practised yet (spread so every topic is covered before the exam), their weakest topics, their missed questions, sometimes an essay question, and in the last 3 days a timed mixed test. MCQ tasks tick themselves when the student finishes that topic's test; other tasks are ticked by hand. "Missed a day? Move to today" brings yesterday's unfinished tasks forward. The calendar shows exam days and days the plan was finished. With several exams, the plan works towards the nearest one. Reminders (in the planner's Reminders section): the 7pm app notification talks about the plan (turned on per browser; on iPhone, Bambo must be added to the Home Screen first), and study plan emails are "Before the exam" (7 days, 3 days and the day before; the default), "Every evening" (also a 7pm email on days the plan isn't finished) or "Off". Every study plan email has a link to turn them off. "Add to my phone calendar" saves the exam date to their phone. Bambo also posts upcoming exams, tests and deadlines for each department and level; they show under "Coming up for your class" in the Study planner and on its calendar. An exam or test there can be added to the plan with "Add to my plan" (if Bambo changes the date, the student's plan moves with it), and "Add to calendar" saves it to their phone's calendar. If a class's dates are missing or wrong, students can tell Bambo through this chat.
 - Send your school's materials (past questions, notes) with the subject request form: each upload the team accepts adds ${CONTRIBUTION_REWARD} AI credits to your balance.
 - Some subjects are marked "Bambo practice set": questions written from the national curriculum (NUC CCMAS), not your school's past questions. To get your school's own questions on Bambo, send them with the subject request form.
 - Clerk a patient: ${cases} new cases a day, up to ${messages} messages per case. The count resets at midnight Nigerian time. The dashboard shows how many cases are left today.
