@@ -521,7 +521,7 @@ function createAdminRouter({
   router.get("/content", async (req, res) => {
     try {
       const filter = userFilterFrom(req.query); // courseId + level, same shape as users
-      const subjects = await Subject.find(filter).select("name level duration courseId createdAt").populate("courseId", "name").lean();
+      const subjects = await Subject.find(filter).select("name level duration courseId source createdAt").populate("courseId", "name").lean();
       const ids = subjects.map((s) => s._id);
       const [topics, questions, reviews] = await Promise.all([
         ids.length ? Topic.find({ subjectId: { $in: ids } }).select("subjectId").lean() : [],
@@ -541,6 +541,7 @@ function createAdminRouter({
             name: s.name,
             level: s.level,
             duration: s.duration,
+            source: s.source || "school",
             course: s.courseId ? { id: String(s.courseId._id), name: s.courseId.name } : null,
             topics: t.get(String(s._id)) || 0,
             questions: q.get(String(s._id)) || 0,

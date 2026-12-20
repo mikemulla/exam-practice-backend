@@ -42,6 +42,15 @@ const subjectRequestSchema = new mongoose.Schema(
       default: "pending",
       index: true,
     },
+    // Accepted materials earn the student CONTRIBUTION_REWARD AI credits, once.
+    accepted: {
+      type: Boolean,
+      default: false,
+    },
+    rewardedAt: {
+      type: Date,
+      default: null,
+    },
   },
   { timestamps: true },
 );

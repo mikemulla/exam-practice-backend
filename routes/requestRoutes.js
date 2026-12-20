@@ -3,6 +3,8 @@ const multer = require("multer");
 const { sendEmail } = require("../utils/emailClient");
 
 const SubjectRequest = require("../models/SubjectRequest");
+const User = require("../models/User");
+const { CONTRIBUTION_REWARD, acceptContribution } = require("../utils/contributions");
 const {
   verifyAdminToken,
   verifyUserToken,
@@ -322,6 +324,55 @@ Thank you.`,
     } catch (error) {
       console.error("Review request error:", error);
       res.status(500).json({ message: "Failed to update request" });
+    }
+  },
+);
+
+// Accept a student's materials: marks the request reviewed and adds CONTRIBUTION_REWARD AI credits
+// to the student's balance (once, even if clicked twice).
+router.put(
+  "/:id/accept",
+  verifyAdminToken,
+  validObjectId("id"),
+  async (req, res) => {
+    try {
+      const { rewarded, request } = await acceptContribution({ Requests: SubjectRequest, Users: User }, req.params.id);
+      if (!request) return res.status(404).json({ message: "Request not found" });
+
+      res.json({
+        message: rewarded ? `Accepted. ${CONTRIBUTION_REWARD} AI credits added to the student's balance.` : "Already accepted earlier; no extra credits added.",
+        rewarded,
+        request,
+      });
+
+      if (!rewarded) return;
+      const student = await User.findById(request.userId).select("fullName email").lean();
+      if (!student?.email) return;
+      const name = student.fullName ? student.fullName.split(" ")[0] : "there";
+      sendEmail({
+        to: student.email,
+        subject: `Thanks! ${CONTRIBUTION_REWARD} AI credits added to your Bambo account`,
+        text: `Hi ${name},
+
+We've accepted the materials you sent for ${request.subject} (${request.topic}). ${CONTRIBUTION_REWARD} AI credits have been added to your balance; they never expire.
+
+Keep sending your school's past questions and notes: every accepted upload earns ${CONTRIBUTION_REWARD} more.
+
+The Bambo team`,
+        html: `
+          <div style="font-family: sans-serif; max-width: 520px; margin: 0 auto;">
+            <h2 style="color:#0f172a;">Thanks for your materials!</h2>
+            <p style="color:#475569;">Hi ${escapeHtml(name)},</p>
+            <p style="color:#475569;">We've accepted what you sent for <strong>${escapeHtml(request.subject)}</strong> (${escapeHtml(request.topic)}).
+            <strong>${CONTRIBUTION_REWARD} AI credits</strong> have been added to your balance; they never expire.</p>
+            <p style="color:#475569;">Keep sending your school's past questions and notes: every accepted upload earns ${CONTRIBUTION_REWARD} more.</p>
+            <p style="color:#94a3b8;font-size:13px;">The Bambo team</p>
+          </div>
+        `,
+      }).catch((mailError) => console.error("Contribution thank-you email failed:", { requestId: request._id, error: mailError }));
+    } catch (error) {
+      console.error("Accept request error:", error);
+      res.status(500).json({ message: "Failed to accept request" });
     }
   },
 );

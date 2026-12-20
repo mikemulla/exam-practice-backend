@@ -113,7 +113,7 @@ router.get("/:id", verifyUserToken, validObjectId("id"), async (req, res) => {
 
 router.post("/", verifyAdminToken, subjectValidation, async (req, res) => {
   try {
-    const { name, courseId, level, duration } = req.body;
+    const { name, courseId, level, duration, source } = req.body;
 
     const courseExists = await Course.exists({ _id: courseId });
     if (!courseExists) {
@@ -125,6 +125,7 @@ router.post("/", verifyAdminToken, subjectValidation, async (req, res) => {
       courseId,
       level: Number(level),
       duration: duration || 300,
+      source: source === "practice" ? "practice" : "school",
     });
 
     res.status(201).json(subject);
@@ -140,7 +141,7 @@ router.post("/", verifyAdminToken, subjectValidation, async (req, res) => {
 
 router.put("/:id", verifyAdminToken, validObjectId("id"), subjectValidation, async (req, res) => {
   try {
-    const { name, courseId, level, duration } = req.body;
+    const { name, courseId, level, duration, source } = req.body;
 
     const courseExists = await Course.exists({ _id: courseId });
     if (!courseExists) {
@@ -149,7 +150,11 @@ router.put("/:id", verifyAdminToken, validObjectId("id"), subjectValidation, asy
 
     const updated = await Subject.findByIdAndUpdate(
       req.params.id,
-      { name: name.trim(), courseId, level: Number(level), duration },
+      {
+        name: name.trim(), courseId, level: Number(level), duration,
+        // Left out of the request: keep the current label.
+        ...(source === "practice" || source === "school" ? { source } : {}),
+      },
       { new: true, runValidators: true },
     );
 

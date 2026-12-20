@@ -2,10 +2,13 @@ const crypto = require("crypto");
 
 // Invite links: each student gets a short code such as ADA42 (bamboapp.me/join/ADA42).
 // When a student who signed up with someone's code finishes their first test, both get
-// INVITE_BONUS bonus AI credits. The inviter is rewarded for at most INVITER_CAP friends.
-// (Was 20 until December 2026; credits already earned stay.)
+// INVITE_BONUS bonus AI credits. The inviter is rewarded for at most INVITER_MONTHLY_CAP
+// friends in any 30 days, and INVITER_CAP friends in all (so fake sign-ups can't farm credits).
+// The friend who joined always gets theirs. (Bonus was 20 until December 2026; credits already earned stay.)
 const INVITE_BONUS = 3;
 const INVITER_CAP = 25;
+const INVITER_MONTHLY_CAP = 5;
+const MONTH_MS = 30 * 24 * 60 * 60 * 1000;
 const RECRUITER_AT = 3;
 const RECRUITER_BADGE = {
   key: "recruiter",
@@ -68,6 +71,11 @@ async function ensureInviteCode(User, userId, fullName, existing) {
   return null;
 }
 
+// How many friends of this inviter finished their first test in the last 30 days.
+function rewardedSince(User, inviterId, now = new Date()) {
+  return User.countDocuments({ invitedBy: inviterId, inviteRewardedAt: { $gte: new Date(now.getTime() - MONTH_MS) } });
+}
+
 // Called after a student's test result is saved. Pays the invite reward once, the first time.
 // Returns { amount, inviterName } for the student who just finished, or null.
 async function rewardInvite({ User, Badge }, userId, now = new Date()) {
@@ -79,7 +87,10 @@ async function rewardInvite({ User, Badge }, userId, now = new Date()) {
   if (!invitee) return null;
   const inviterId = invitee.invitedBy;
   const rewarded = await User.countDocuments({ invitedBy: inviterId, inviteRewardedAt: { $ne: null } });
-  if (rewarded <= INVITER_CAP) await User.updateOne({ _id: inviterId }, { $inc: { tutorBonus: INVITE_BONUS } });
+  const thisMonth = await rewardedSince(User, inviterId, now);
+  if (rewarded <= INVITER_CAP && thisMonth <= INVITER_MONTHLY_CAP) {
+    await User.updateOne({ _id: inviterId }, { $inc: { tutorBonus: INVITE_BONUS } });
+  }
   if (rewarded >= RECRUITER_AT && Badge) {
     await Badge.updateOne(
       { userId: inviterId, key: RECRUITER_BADGE.key },
@@ -92,6 +103,6 @@ async function rewardInvite({ User, Badge }, userId, now = new Date()) {
 }
 
 module.exports = {
-  INVITE_BONUS, INVITER_CAP, RECRUITER_AT, RECRUITER_BADGE,
-  cleanCode, firstName, shortName, initials, makeInviteCode, ensureInviteCode, rewardInvite,
+  INVITE_BONUS, INVITER_CAP, INVITER_MONTHLY_CAP, RECRUITER_AT, RECRUITER_BADGE,
+  cleanCode, firstName, shortName, initials, makeInviteCode, ensureInviteCode, rewardInvite, rewardedSince,
 };

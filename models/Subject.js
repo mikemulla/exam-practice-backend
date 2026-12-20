@@ -25,6 +25,13 @@ const subjectSchema = new mongoose.Schema(
       enum: [100, 200, 300, 400, 500, 600],
       index: true,
     },
+    // "practice": a Bambo practice set written from the national curriculum (NUC CCMAS), not a
+    // school's past questions. Students see a label and a link to send their school's materials.
+    source: {
+      type: String,
+      enum: ["school", "practice"],
+      default: "school",
+    },
   },
   { timestamps: true },
 );

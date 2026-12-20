@@ -293,6 +293,7 @@ app.use("/api/billing", require("./routes/billingRoutes").createDefaultBillingRo
 app.use("/api/support", require("./routes/supportRoutes").createDefaultSupportRouter());
 app.use("/api/essays", require("./routes/essayRoutes").createDefaultEssayRouter());
 app.use("/api/class-leads", require("./routes/classLeadRoutes").createDefaultClassLeadRouter());
+app.use("/api/pictures", require("./routes/pictureRoutes").createDefaultPictureRouter());
 
 app.use("/api/leaderboard", createDefaultLeaderboardRouter());
 

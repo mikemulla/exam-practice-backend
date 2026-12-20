@@ -20,6 +20,7 @@ function matches(doc, filter) {
         if (key === 'attempts.userId') return !(doc.attempts || []).some(a => String(a.userId) === String(want.$ne));
         return String(have ?? null) !== String(want.$ne ?? null);
       }
+      if ('$gte' in want) return have != null && new Date(have) >= new Date(want.$gte);
       if ('$gt' in want) return Number(have) > want.$gt;
       if ('$lt' in want) return Number(have ?? 0) < want.$lt;
       if ('$exists' in want) return (have !== undefined) === want.$exists;
@@ -94,6 +95,22 @@ test('the invite reward is paid once, to both students, after the first test', a
   for (const n of [4, 5]) { User.docs.push({ _id: oid(n), fullName: 'Friend ' + n, tutorBonus: 0, invitedBy: oid(1), inviteRewardedAt: null }); await rewardInvite({ User, Badge }, oid(n)); }
   assert.equal(User.docs[0].tutorBonus, 9);
   assert.equal(Badge.docs[0].key, 'recruiter', 'third friend earns the Recruiter badge');
+});
+
+test('an inviter earns credits for at most 5 friends in any 30 days; the friends always get theirs', async () => {
+  const User = collection([{ _id: oid(1), fullName: 'Ada Obi', tutorBonus: 0, invitedBy: null, inviteRewardedAt: null }]);
+  const Badge = collection();
+  const day = new Date('2026-12-01T10:00:00Z');
+  for (let n = 2; n <= 8; n++) {
+    User.docs.push({ _id: oid(n), fullName: 'Friend ' + n, tutorBonus: 0, invitedBy: oid(1), inviteRewardedAt: null });
+    await rewardInvite({ User, Badge }, oid(n), new Date(day.getTime() + n * 3600e3));
+  }
+  assert.equal(User.docs[0].tutorBonus, 15, '5 friends rewarded this month, the 6th and 7th pay the inviter nothing');
+  assert.ok(User.docs.slice(1).every(f => f.tutorBonus === 3), 'every friend still gets their 3');
+  // 31 days later the window has moved on.
+  User.docs.push({ _id: oid(9), fullName: 'Friend 9', tutorBonus: 0, invitedBy: oid(1), inviteRewardedAt: null });
+  await rewardInvite({ User, Badge }, oid(9), new Date(day.getTime() + 31 * 864e5));
+  assert.equal(User.docs[0].tutorBonus, 18);
 });
 
 test('bonus questions are used after the daily allowance, and refunded if the tutor is busy', async () => {

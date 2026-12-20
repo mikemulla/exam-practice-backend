@@ -126,6 +126,10 @@ const subjectValidation = [
     .toInt()
     .isInt({ min: 60, max: 7200 })
     .withMessage("Duration must be between 60 and 7200 seconds"),
+  body("source")
+    .optional()
+    .isIn(["school", "practice"])
+    .withMessage("Source must be school or practice"),
   validate,
 ];
 

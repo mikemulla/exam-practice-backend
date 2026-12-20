@@ -140,7 +140,9 @@ function envInt(name, fallback, cap = Infinity) {
   return Number.isInteger(n) && n > 0 ? Math.min(n, cap) : fallback;
 }
 function limitFacts(payments = false) {
-  const { INVITE_BONUS } = require("./invites");
+  const { INVITE_BONUS, INVITER_MONTHLY_CAP } = require("./invites");
+  const { PICTURE_NEW_CREDITS, PICTURE_SAVED_CREDITS } = require("./aiPictures");
+  const { CONTRIBUTION_REWARD } = require("./contributions");
   const { CREDIT_PACKS } = require("../routes/billingRoutes");
   const tutor = envInt("TUTOR_USER_DAILY_LIMIT", 5, 5);
   const cases = envInt("CLERKING_DAILY_CASES", 2);
@@ -154,7 +156,10 @@ function limitFacts(payments = false) {
 - Every student gets ${tutor} free AI credits a day. They reset each morning, around 8 to 9 a.m. Nigerian time.
 - When today's free credits are used up, bonus credits are used next. Bonus credits never expire.
 ${buy}
-- Invite a classmate with your invite link from the dashboard: when they sign up and finish their first test, you both get ${INVITE_BONUS} bonus credits. You can be rewarded for up to 25 friends.
+- Invite a classmate with your invite link from the dashboard: when they sign up and finish their first test, you both get ${INVITE_BONUS} bonus credits. You earn credits for up to ${INVITER_MONTHLY_CAP} friends a month (25 in total); friends who join after that still get theirs.
+- Dr. Bo's pictures: on a quick review, or in Dr. Bo's chat on a missed question, tap "Draw it" and Dr. Bo draws a labelled teaching picture in about a minute. A new picture costs ${PICTURE_NEW_CREDITS} AI credits; a picture another student already asked for opens straight away for ${PICTURE_SAVED_CREDITS}. Each student's first picture is free. Pictures use the credit balance (bought or earned credits), not the ${tutor} free daily credits. Every picture is checked by AI before it is shown; if it can't be drawn accurately the credits go back automatically. Students can report a wrong picture with the Report button. A picture nobody opens for 30 days is cleared to save space; tapping Draw it again makes a fresh one.
+- Send your school's materials (past questions, notes) with the subject request form: each upload the team accepts adds ${CONTRIBUTION_REWARD} AI credits to your balance.
+- Some subjects are marked "Bambo practice set": questions written from the national curriculum (NUC CCMAS), not your school's past questions. To get your school's own questions on Bambo, send them with the subject request form.
 - Clerk a patient: ${cases} new cases a day, up to ${messages} messages per case. The count resets at midnight Nigerian time. The dashboard shows how many cases are left today.
 - Send a paper (essay past questions): up to 5 sends a day.
 - Challenges sent to friends stay open for 48 hours.`;

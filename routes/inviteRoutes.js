@@ -1,7 +1,7 @@
 const express = require("express");
 const { verifyUserToken } = require("../middleware/authMiddleware");
 const {
-  INVITE_BONUS, INVITER_CAP, RECRUITER_AT, cleanCode, firstName, shortName, initials, ensureInviteCode,
+  INVITE_BONUS, INVITER_CAP, INVITER_MONTHLY_CAP, RECRUITER_AT, cleanCode, rewardedSince, firstName, shortName, initials, ensureInviteCode,
 } = require("../utils/invites");
 const { tutorAllowance } = require("../utils/tutorQuota");
 
@@ -29,6 +29,8 @@ function createInviteRouter({ User, allowance = tutorAllowance, authenticate = v
         joined: friends.length,
         rewarded,
         bonusEarned: Math.min(rewarded, INVITER_CAP) * INVITE_BONUS,
+        monthlyCap: INVITER_MONTHLY_CAP,
+        rewardedThisMonth: await rewardedSince(User, me._id),
         friends: friends.map((f) => ({
           name: shortName(f.fullName),
           initials: initials(f.fullName),
