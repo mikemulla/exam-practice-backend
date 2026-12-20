@@ -1,5 +1,6 @@
 const express = require("express");
 const mongoose = require("mongoose");
+const jwt = require("jsonwebtoken");
 const StudyPlan = require("../models/StudyPlan");
 const StudyPlanDay = require("../models/StudyPlanDay");
 const ClassEvent = require("../models/ClassEvent");
@@ -83,6 +84,33 @@ async function loadSubjects(user) {
   return subjects.map((s) => ({ id: String(s._id), name: s.name, level: s.level, practice: s.source === "practice", topics: topicCount.get(String(s._id)) || 0 }));
 }
 
+/* ---------- "Add to my phone calendar" ----------
+   The page links to a calendar file served from here. Phones open a linked .ics file straight in
+   their calendar app; a file the page builds itself is blocked on iPhone. The link is signed, so it
+   only ever describes an exam the student saw in their own planner. */
+const icsText = (v) => String(v || "").replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+function calendarPath(item) {
+  const token = jwt.sign({ p: "ics", i: String(item.id), n: String(item.name).slice(0, 80), d: item.date, e: item.endDate || null }, process.env.JWT_SECRET, { expiresIn: "400d" });
+  return `/api/study-plan/calendar/${token}.ics`;
+}
+function calendarFile({ id, name, date, endDate }, now = new Date()) {
+  const compact = (day) => day.replace(/-/g, "");
+  const stamp = now.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  const site = (process.env.FRONTEND_URL || "https://www.bamboapp.me").replace(/\/+$/, "");
+  return [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Bambo//Study planner//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
+    "BEGIN:VEVENT",
+    `UID:bambo-${id}@bamboapp.me`,
+    `DTSTAMP:${stamp}`,
+    `DTSTART;VALUE=DATE:${compact(date)}`,
+    `DTEND;VALUE=DATE:${compact(sp.addDays(endDate || date, 1))}`,
+    `SUMMARY:${icsText(name)}`,
+    `DESCRIPTION:${icsText(`Your study plan: ${site}/study-plan`)}`,
+    "BEGIN:VALARM", "TRIGGER:-PT15H", "ACTION:DISPLAY", `DESCRIPTION:${icsText(`${name} tomorrow`)}`, "END:VALARM",
+    "END:VEVENT", "END:VCALENDAR", "",
+  ].join("\r\n");
+}
+
 const EVENT_KINDS = ["exam", "test", "deadline", "other"];
 const KIND_LABEL = { exam: "Exam", test: "Test", deadline: "Deadline", other: "Event" };
 const LEVELS = [100, 200, 300, 400, 500, 600];
@@ -141,6 +169,7 @@ function createStudyPlanRouter({
     id: String(e._id), name: e.name, date: e.date, minutesPerDay: e.minutesPerDay,
     subjectIds: (e.subjectIds || []).map(String), daysLeft: sp.daysBetween(today, e.date),
     eventId: e.eventId ? String(e.eventId) : null,
+    calendarUrl: calendarPath({ id: e._id, name: e.name, date: e.date }),
   });
 
   // Upcoming class events for a student (their department and level).
@@ -157,6 +186,7 @@ function createStudyPlanRouter({
         id: String(e._id), title: e.title, kind: e.kind, date: e.date, endDate: e.endDate || null,
         daysLeft: sp.daysBetween(today, e.date), note: e.note || "", subjectIds: (e.subjectIds || []).map(String),
         added: added.has(String(e._id)),
+        calendarUrl: calendarPath({ id: `event-${e._id}`, name: e.title, date: e.date, endDate: e.endDate }),
       }));
   }
 
@@ -322,6 +352,21 @@ function createStudyPlanRouter({
     await Events.deleteOne({ _id: req.params.id });
     res.json({ ok: true }); // students who added it keep the exam in their own planner
   }));
+
+  // The calendar file behind "Add to my phone calendar". No login: the signed link is the permission.
+  router.get("/calendar/:file", (req, res) => {
+    let d = null;
+    try { d = jwt.verify(String(req.params.file || "").replace(/\.ics$/, ""), process.env.JWT_SECRET); } catch { d = null; }
+    if (!d || d.p !== "ics" || !sp.validDay(d.d) || (d.e && !sp.validDay(d.e))) {
+      return res.status(404).type("text/plain").send("This calendar link has expired. Open your study planner and tap Add to my phone calendar again.");
+    }
+    const name = String(d.n || "Exam");
+    const file = name.replace(/[^\p{L}\p{N} _-]+/gu, "").trim().slice(0, 60) || "exam";
+    res.set("Content-Type", "text/calendar; charset=utf-8");
+    res.set("Content-Disposition", `inline; filename="${file}.ics"`);
+    res.set("Cache-Control", "private, max-age=300");
+    res.send(calendarFile({ id: d.i, name, date: d.d, endDate: d.e }, now()));
+  });
 
   // From the link in a study plan email: no login needed, the signed link proves who it is.
   router.post("/email-off", wrap(async (req, res) => {

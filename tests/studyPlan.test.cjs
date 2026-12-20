@@ -587,3 +587,39 @@ test("class events: an exam week shows on every day it runs, and past events lea
   assert.equal((await call(app, "GET", "/api/study-plan", "u1")).body.events.length, 0);
   assert.equal((await call(app, "GET", "/api/study-plan/admin/events?when=past", "admin")).body.events.length, 1);
 });
+
+
+test("calendar: the planner links to a signed .ics file that phones open in their calendar", async () => {
+  clock.t = Date.parse("2026-12-20T09:00:00Z");
+  const { app } = setup();
+  await call(app, "POST", "/api/study-plan/exams", "u1", { name: "O&G, Part II; final", date: "2027-01-08", subjectIds: [oid(1)] });
+  const page = await call(app, "GET", "/api/study-plan", "u1");
+  const url = page.body.exam.calendarUrl;
+  assert.match(url, /^\/api\/study-plan\/calendar\/[\w-]+\.[\w-]+\.[\w-]+\.ics$/);
+  const server = app.listen(0);
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const res = await fetch(base + url); // no login
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type"), /^text\/calendar/);
+    const text = await res.text();
+    assert.match(text, /DTSTART;VALUE=DATE:20270108\r\nDTEND;VALUE=DATE:20270109/);
+    assert.match(text, /SUMMARY:O&G\\, Part II\\; final/);
+    assert.match(text, /BEGIN:VALARM/);
+    const bad = await fetch(base + "/api/study-plan/calendar/not-a-token.ics");
+    assert.equal(bad.status, 404);
+  } finally { server.close(); }
+});
+
+test("calendar: class events link to a calendar file too, covering every day of an exam week", async () => {
+  clock.t = Date.parse("2026-12-20T09:00:00Z");
+  const { app } = setup();
+  await call(app, "POST", "/api/study-plan/admin/events", "admin", { title: "2nd MB", kind: "exam", date: "2027-01-11", endDate: "2027-01-15", courseId: oid(70), levels: [500] });
+  const page = await call(app, "GET", "/api/study-plan", "u1");
+  const server = app.listen(0);
+  try {
+    const text = await (await fetch(`http://127.0.0.1:${server.address().port}${page.body.events[0].calendarUrl}`)).text();
+    assert.match(text, /DTSTART;VALUE=DATE:20270111\r\nDTEND;VALUE=DATE:20270116/);
+    assert.match(text, /UID:bambo-event-/);
+  } finally { server.close(); }
+});
