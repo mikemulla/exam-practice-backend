@@ -318,6 +318,13 @@ test('Bo can link to the essay pages, but never outside Bambo', async () => {
   assert.equal((await bad({ history: [{ from: 'student', text: 'x' }], name: '' })).actions, undefined);
 });
 
+test('Bo can link to the Study planner', async () => {
+  const actions = [{ label: 'Open Study planner', sub: 'Your daily plan', to: '/study-plan' }, { label: 'Wrong', to: '/study-planner' }];
+  const fetchImpl = async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify({ reply: 'Here it is.', handoff: false, reason: '', actions }) } }] }) });
+  const out = await createOpenAiSupport({ apiKey: 'sk-test', fetchImpl })({ history: [{ from: 'student', text: 'take me to the planner' }], name: 'Ada' });
+  assert.deepEqual(out.actions.map((a) => a.to), ['/study-plan']);
+});
+
 test('Bo knows when a class has no subjects yet and whether the course rep card was sent', async (t) => {
   const COURSE = 'c'.repeat(24);
   const Subject = { countDocuments: async (f) => (String(f.courseId) === COURSE && f.level === 400 ? 0 : 5) };
