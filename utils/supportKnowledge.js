@@ -27,6 +27,7 @@ PRACTICE
 
 NEW ON BAMBO (December 2026)
 - 200L for MLS, Nursing, Pharmacology and Physiology: Anatomy, Biochemistry and Physiology subjects with topic tests and quick reviews (MLS and Pharmacology Anatomy, and MLS Physiology, got many more topics). They come from Bambo's own 200L question bank, the one Medicine 200L uses, and only topics on that programme's national curriculum were added. They are not the student's own school's past questions; to get those on Bambo, send them with the subject request form.
+- 100L for all six departments (Medicine, Dentistry, MLS, Nursing, Pharmacology, Physiology): Bambo practice sets for the first-year science courses: General Biology I and II (BIO 101, BIO 102), General Chemistry I and II (CHM 101, CHM 102), General Physics I and II (PHY 101, PHY 102) and Elementary Mathematics I (MTH 101). Each course has topic tests with full explanations (worked calculations in chemistry, physics and maths) and a quick review for every topic. They are written from the national curriculum (NUC CCMAS), not a school's past questions. General studies (GST) and computing (COS) are not there yet; never promise when.
 - Medicine 500L: "Picture Test OBGYN", picture-based obstetrics and gynaecology questions grouped by topic, like a picture (spotter) test.
 - If a student at another level or course asks when their class gets more subjects: the team adds subjects class by class; never promise when. They can request a subject or send their school's past questions.
 

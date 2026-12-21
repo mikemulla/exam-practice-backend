@@ -152,13 +152,15 @@ async function getNotificationData({ courseId, level, subjectIds, topicIds }) {
 
       subjects = [...subjects, ...topicSubjects];
     }
-  } else if (subjects.length > 0) {
-    topics = await Topic.find({
-      subjectId: { $in: subjects.map((subject) => subject._id) },
-    })
-      .populate("subjectId", "name courseId level")
-      .sort({ name: 1 })
-      .lean();
+  }
+
+  // Whole subjects picked: the email lists each subject with its size, not every topic in it.
+  if (cleanTopicIds.length === 0 && subjects.length > 0) {
+    const ids = subjects.map((subject) => subject._id);
+    const group = (Model) => Model.aggregate([{ $match: { subjectId: { $in: ids } } }, { $group: { _id: "$subjectId", n: { $sum: 1 } } }]);
+    const [topicCounts, questionCounts] = await Promise.all([group(Topic), group(Question)]);
+    const countOf = (rows, id) => rows.find((r) => String(r._id) === String(id))?.n || 0;
+    subjects = subjects.map((subject) => ({ ...subject, topicCount: countOf(topicCounts, subject._id), questionCount: countOf(questionCounts, subject._id) }));
   }
 
   const users = await User.find({
@@ -188,123 +190,63 @@ function buildEmailContent({
   customMessage,
   frontendUrl,
 }) {
-  const loginUrl = `${frontendUrl.replace(/\/$/, "")}/user-login`;
+  const site = frontendUrl.replace(/\/$/, "");
+  const loginUrl = `${site}/user-login`;
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const sizeOf = (s) => [s.topicCount ? plural(s.topicCount, "topic") : "", s.questionCount ? plural(s.questionCount, "question") : ""].filter(Boolean).join(" · ");
+  const items = topics.length > 0
+    ? topics.map((t) => ({ name: t.name, sub: t.subjectId?.name || "" }))
+    : subjects.map((s) => ({ name: s.name, sub: sizeOf(s) }));
+  const practice = subjects.some((s) => s.source === "practice");
+  const what = topics.length > 0 ? "topics" : subjects.length === 1 ? "subject" : "subjects";
 
-  const topicLines =
-    topics.length > 0
-      ? topics
-          .map((topic) => {
-            const subjectName = topic.subjectId?.name || "Selected subject";
-            return `<li style="margin-bottom:8px;"><strong style="color:#185FA5;">${escapeHtml(subjectName)}:</strong> ${escapeHtml(
-              topic.name,
-            )}</li>`;
-          })
-          .join("")
-      : "";
-
-  const subjectLines = subjects
-    .map(
-      (subject) =>
-        `<li style="margin-bottom:8px;color:#0f172a;">${escapeHtml(subject.name)}</li>`,
-    )
+  const subject = `New on Bambo: practice questions for ${course.name} ${level}L`;
+  const itemHtml = items
+    .map((i) => `<tr><td style="padding:12px 14px;border-bottom:1px solid #e2e8f0;"><div style="font-weight:600;color:#0f172a;">${escapeHtml(i.name)}</div>${i.sub ? `<div style="font-size:13px;color:#64748b;margin-top:2px;">${escapeHtml(i.sub)}</div>` : ""}</td></tr>`)
     .join("");
-
-  const selectedContent =
-    topics.length > 0
-      ? `<p style="margin:24px 0 12px;font-weight:700;color:#0f172a;font-size:16px;">📚 Available Topics:</p><ul style="list-style:none;padding:0;margin:0;">${topicLines}</ul>`
-      : `<p style="margin:24px 0 12px;font-weight:700;color:#0f172a;font-size:16px;">📖 Available Subjects:</p><ul style="list-style:none;padding:0;margin:0;">${subjectLines}</ul>`;
-
+  const practiceHtml = practice
+    ? `<p style="margin:16px 0 0;font-size:13px;color:#475569;">Subjects marked <strong>Bambo practice set</strong> are written from the national curriculum (NUC CCMAS), not your school's past questions. Each question has a full explanation, and every topic has a quick review.</p>`
+    : "";
   const customMessageHtml = customMessage
-    ? `<div style="margin:20px 0;padding:16px;border-left:4px solid #185FA5;background:#E6F1FB;border-radius:6px;"><p style="margin:0;color:#0e3d6e;font-weight:500;">${escapeHtml(
-        customMessage,
-      )}</p></div>`
+    ? `<div style="margin:20px 0 0;padding:14px 16px;border-left:4px solid #185FA5;background:#E6F1FB;border-radius:6px;color:#0e3d6e;">${escapeHtml(customMessage)}</div>`
     : "";
 
-  const subject = `🎯 New Questions Available: ${course.name} ${level} Level`;
-
   const html = `
-    <div style = "font-family:'Segoe UI',Arial,sans-serif;line-height:1.8;color:#0f172a;max-width:600px;margin:0 auto;">
-      <!-- Header -->
-      <div style = "background:linear-gradient(135deg, #185FA5 0%, #0e3d6e 100%);padding:32px 24px;border-radius:12px 12px 0 0;text-align:center;">
-      <h1  style = "margin:0;color:#fff;font-size:28px;font-weight:700;letter-spacing:-0.5px;">✨ New Practice Questions Available</h1>
+    <div style="font-family:'Segoe UI',Arial,sans-serif;line-height:1.6;color:#0f172a;max-width:600px;margin:0 auto;">
+      <div style="background:#185FA5;padding:28px 24px;border-radius:12px 12px 0 0;">
+        <p style="margin:0;color:#cfe3f7;font-size:13px;font-weight:600;letter-spacing:.04em;">BAMBO · ${escapeHtml(course.name)} ${level}L</p>
+        <h1 style="margin:6px 0 0;color:#ffffff;font-size:24px;font-weight:700;">New practice questions for your class</h1>
       </div>
-
-      <!-- Main Content -->
-      <div style = "background:#ffffff;padding:32px 24px;border:1px solid #e2e8f0;border-top:none;">
-        <!-- Intro -->
-        <p style = "margin:0 0 24px;font-size:16px;color:#475569;line-height:1.8;">
-          Great news! 🎉 New questions have been added for your course. It's time to level up your exam prep!
-        </p>
-
-        <!-- Course Info Card -->
-        <div style = "background:#f8fafc;border-left:4px solid #185FA5;padding:16px;border-radius:6px;margin-bottom:24px;">
-        <p   style = "margin:0 0 8px;font-weight:600;color:#0f172a;">Course Information:</p>
-        <p   style = "margin:4px 0;color:#475569;"><strong>Course:</strong> ${escapeHtml(course.name)}</p>
-        <p   style = "margin:4px 0;color:#475569;"><strong>Level:</strong> ${level} Level</p>
-        </div>
-
-        <!-- Selected Content -->
-        ${selectedContent}
-
-        <!-- Custom Message (if provided) -->
+      <div style="background:#ffffff;padding:24px;border:1px solid #e2e8f0;border-top:none;">
+        <p style="margin:0 0 16px;font-size:15px;color:#334155;">These ${what} are now on Bambo for ${escapeHtml(course.name)} ${level}L:</p>
+        <table role="presentation" style="width:100%;border-collapse:collapse;border:1px solid #e2e8f0;border-radius:8px;">${itemHtml}</table>
+        ${practiceHtml}
         ${customMessageHtml}
-
-        <!-- CTA Button -->
-        <div style = "margin:32px 0;text-align:center;">
-        <a   href  = "${loginUrl}" style = "background:linear-gradient(135deg, #185FA5 0%, #0e3d6e 100%);color:#ffffff;text-decoration:none;padding:14px 32px;border-radius:8px;display:inline-block;font-weight:700;font-size:16px;box-shadow:0 4px 12px rgba(24, 95, 165, 0.3);transition:all 0.3s ease;">
-            🚀 Start Practicing Now
-          </a>
-        </div>
-
-        <!-- Info Section -->
-        <div style = "margin-top:32px;padding-top:24px;border-top:1px solid #e2e8f0;">
-        <p   style = "margin:0;font-size:13px;color:#64748b;line-height:1.8;">
-            Ready to ace your exams? Login to your account and start working through these new questions. Each question comes with detailed explanations to help you master the material.
-          </p>
+        <div style="margin:28px 0 8px;text-align:center;">
+          <a href="${loginUrl}" style="background:#185FA5;color:#ffffff;text-decoration:none;padding:13px 30px;border-radius:8px;display:inline-block;font-weight:700;font-size:15px;">Start practising</a>
         </div>
       </div>
-
-      <!-- Footer -->
-      <div style = "background:#f1f5f9;padding:20px 24px;border-radius:0 0 12px 12px;border:1px solid #e2e8f0;border-top:none;text-align:center;">
-      <p   style = "margin:0;font-size:12px;color:#64748b;">
-          You received this email because your account is registered for <strong>${escapeHtml(course.name)}</strong>, <strong>${level} Level</strong>.
-        </p>
-        <p style = "margin:12px 0 0;font-size:11px;color:#94a3b8;">
-          © ${new Date().getFullYear()} Exam Practice Platform. All rights reserved.
-        </p>
+      <div style="background:#f1f5f9;padding:16px 24px;border-radius:0 0 12px 12px;border:1px solid #e2e8f0;border-top:none;text-align:center;">
+        <p style="margin:0;font-size:12px;color:#64748b;">You're getting this because your Bambo account is for ${escapeHtml(course.name)}, ${level}L.</p>
+        <p style="margin:6px 0 0;font-size:11px;color:#94a3b8;">© ${new Date().getFullYear()} Bambo · ${escapeHtml(site.replace(/^https?:\/\//, ""))}</p>
       </div>
     </div>
   `;
 
-  const textLines = [
-    "✨ NEW PRACTICE QUESTIONS AVAILABLE",
-    "=".repeat(40),
+  const text = [
+    `New practice questions for ${course.name} ${level}L on Bambo`,
     "",
-    `Course: ${course.name}`,
-    `Level: ${level}`,
+    `These ${what} are now on Bambo:`,
+    ...items.map((i) => `- ${i.name}${i.sub ? ` (${i.sub})` : ""}`),
     "",
-    topics.length > 0 ? "📚 TOPICS:" : "📖 SUBJECTS:",
-    ...(topics.length > 0
-      ? topics.map(
-          (topic) =>
-            `  • ${topic.subjectId?.name || "Selected subject"}: ${topic.name}`,
-        )
-      : subjects.map((item) => `  • ${item.name}`)),
+    ...(practice ? ["Subjects marked \"Bambo practice set\" are written from the national curriculum (NUC CCMAS), not your school's past questions.", ""] : []),
+    ...(customMessage ? [customMessage, ""] : []),
+    `Start practising: ${loginUrl}`,
     "",
-    ...(customMessage ? [`MESSAGE: ${customMessage}`, ""] : []),
-    `Log in and start practicing: ${loginUrl}`,
-    "",
-    `Ready to ace your exams? Login now and work through these new questions with detailed explanations!`,
-    "",
-    "=".repeat(40),
-    `© ${new Date().getFullYear()} Exam Practice Platform`,
-  ].filter(Boolean);
+    `You're getting this because your Bambo account is for ${course.name}, ${level}L.`,
+  ].join("\n");
 
-  return {
-    subject,
-    html,
-    text: textLines.join("\n"),
-  };
+  return { subject, html, text };
 }
 
 router.post(
@@ -438,3 +380,4 @@ router.post("/questions-available", verifyAdminToken, async (req, res) => {
 });
 
 module.exports = router;
+module.exports.buildEmailContent = buildEmailContent;
