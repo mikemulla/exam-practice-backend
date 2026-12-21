@@ -8,7 +8,8 @@ const { canAccessSubject } = require("../utils/levelAccess");
 const isId = (v) => typeof v === "string" && /^[a-f0-9]{24}$/i.test(v);
 const sid = (v) => String(v?._id ?? v ?? "");
 const MAX_TAGS_PER_CALL = 500;
-const MAX_TOPICS_PER_ITEM = 2;
+// An MCQ gets one or two topics. An essay question can get one per part ("Write short notes on (a)… (b)…").
+const MAX_TOPICS = { mcq: 2, essay: 6 };
 
 function httpError(status, message) {
   const e = new Error(message);
@@ -193,7 +194,7 @@ function createPqInsightRouter(deps) {
         if (!["mcq", "essay"].includes(kind) || !isId(itemId)) throw httpError(400, `Tag ${i + 1}: kind and itemId are required.`);
         if (seen.has(kind + itemId)) throw httpError(400, `Tag ${i + 1}: this item is listed twice.`);
         seen.add(kind + itemId);
-        if (topics.length > MAX_TOPICS_PER_ITEM) throw httpError(400, `Tag ${i + 1}: at most ${MAX_TOPICS_PER_ITEM} topics.`);
+        if (topics.length > MAX_TOPICS[kind]) throw httpError(400, `Tag ${i + 1}: at most ${MAX_TOPICS[kind]} topics for ${kind === "mcq" ? "an MCQ" : "an essay question"}.`);
         const bad = topics.find((x) => !topicIds.has(x));
         if (bad) throw httpError(400, `Tag ${i + 1}: topic ${bad} isn't in ${subject.name}.`);
         items.push({ kind, itemId, topics });

@@ -132,6 +132,9 @@ test('admin import checks topics and courses, and replaces an item\'s old tags',
   const { call, admin, as } = await serve(t, M);
   const bad = await call('POST', '/api/pq-insights/admin/tags', { subjectId: OBGYN, tags: [{ kind: 'mcq', itemId: oid(300), topicIds: [oid(999)] }] }, admin);
   assert.equal(bad.status, 400);
+  const tooMany = await call('POST', '/api/pq-insights/admin/tags', { subjectId: OBGYN, tags: [{ kind: 'mcq', itemId: oid(300), topicIds: [IOL, PPH, ANAT] }] }, admin);
+  assert.equal(tooMany.status, 400, 'an MCQ gets at most 2 topics');
+  assert.equal(M.PqTag.rows.length, 0);
   assert.equal((await call('POST', '/api/pq-insights/admin/tags', { subjectId: OBGYN, tags: tags() }, as(oid(100)))).status, 403, 'students cannot import');
 
   const r = await call('POST', '/api/pq-insights/admin/tags', { subjectId: OBGYN, tags: [...tags(), { kind: 'mcq', itemId: oid(320), topicIds: [IOL] }, { kind: 'essay', itemId: oid(506), topicIds: [IOL] }] }, admin);
@@ -140,6 +143,9 @@ test('admin import checks topics and courses, and replaces an item\'s old tags',
   assert.equal(r.body.tags, 13);
   assert.deepEqual(r.body.skipped.map((s) => s.reason).sort(), ['essay paper is in another course', 'question is in another course']);
 
+  const notes = await call('POST', '/api/pq-insights/admin/tags', { subjectId: OBGYN, tags: [{ kind: 'essay', itemId: oid(503), topicIds: [IOL, PPH, ANAT] }] }, admin);
+  assert.equal(notes.status, 200, 'a short-notes essay question can get a topic per part');
+  assert.equal(M.PqTag.rows.filter((x) => x.itemId === oid(503)).length, 3);
   const again = await call('POST', '/api/pq-insights/admin/tags', { subjectId: OBGYN, tags: [{ kind: 'essay', itemId: oid(502), topicIds: [PPH] }, { kind: 'mcq', itemId: oid(304), topicIds: [] }] }, admin);
   assert.equal(again.body.untagged, 1);
   assert.equal(M.PqTag.rows.filter((x) => x.itemId === oid(502)).length, 1, 'old tags replaced');
