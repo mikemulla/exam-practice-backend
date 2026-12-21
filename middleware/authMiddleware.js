@@ -20,6 +20,8 @@ function getBearerToken(req) {
   return parts[1];
 }
 
+const adminSessionVersion = () => String(process.env.ADMIN_SESSION_VERSION || "1").trim() || "1";
+
 function verifyAdminToken(req, res, next) {
   const token = getBearerToken(req);
 
@@ -32,6 +34,15 @@ function verifyAdminToken(req, res, next) {
 
     if (decoded.role !== "admin") {
       return res.status(403).json({ message: "Admin access required" });
+    }
+
+    // Changing ADMIN_SESSION_VERSION on Render signs out every admin session at once.
+    if (String(decoded.sv ?? "1") !== adminSessionVersion()) {
+      return res.status(401).json({ message: "Admin session ended. Sign in again." });
+    }
+    // Once the authenticator is set up, sessions from a password-only sign-in end.
+    if (process.env.ADMIN_TOTP_SECRET && decoded.mfa !== true) {
+      return res.status(401).json({ message: "Sign in again with your authenticator code." });
     }
 
     req.adminId = decoded.adminId || "primary-admin";
@@ -74,4 +85,4 @@ function verifyUserToken(req, res, next) {
   return verdict === false ? revoked() : next();
 }
 
-module.exports = { verifyAdminToken, verifyUserToken, setUserActivityHook };
+module.exports = { verifyAdminToken, verifyUserToken, setUserActivityHook, adminSessionVersion };
