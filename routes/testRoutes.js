@@ -13,7 +13,8 @@ const SESSION_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const MAX_ANSWERS = 2000;
 const MAX_MISTAKE_QUESTIONS = 100;
 const RESUME_AFTER_TIMEOUT_MS = 6 * 60 * 60 * 1000; // offer to submit timed-out tests for 6 hours
-const NO_COUNT_MODES = ["retry", "mistakes", "review", "challenge"]; // never counts for the leaderboard
+const NO_COUNT_MODES = ["retry", "mistakes", "review", "challenge", "insight"]; // never counts for the leaderboard
+const MAX_INSIGHT_QUESTIONS = 60;
 const TUTOR_DURATION_SECONDS = SESSION_LIFETIME_MS / 1000; // Tutor mode has no timer: the session's lifetime
 const MAX_TIME_TAKEN = 86400;
 const isTutor = (session) => session?.study === "tutor";
@@ -151,6 +152,7 @@ async function sessionQuestions(chosen, { QuestionImage = null, random = crypto.
 function createTestRouter(deps) {
   const {
     User, Subject, Topic, Question, TestSession, TestResult, unlockBadges, QuestionImage = null,
+    PqTag = null, // PQ insights: practise the past-question MCQs tagged to one topic
     // Optional: runs after a result is saved (invite rewards, challenge scores). Its return
     // value is added to the submit response. A failure here never loses the student's result.
     afterResult = null,
@@ -193,7 +195,25 @@ function createTestRouter(deps) {
       let subject;
       let topic = null;
       let retryIds = null;
-      if (retryOf !== undefined) {
+      let insight = null;
+      if (requestedMode === "insight") {
+        // The past-question MCQs tagged to one topic, from the past-question subject that has most of them.
+        const insightTopicId = req.body?.insightTopicId;
+        if (!PqTag || !isObjectId(insightTopicId)) throw httpError(400, "Invalid topic");
+        const main = await Topic.findById(insightTopicId);
+        if (!main) throw httpError(404, "Topic not found");
+        const tags = await PqTag.find({ kind: "mcq", topicId: main._id }).select("itemId sourceSubjectId").lean();
+        const bySource = new Map();
+        for (const t of tags) {
+          const k = String(t.sourceSubjectId);
+          bySource.set(k, [...(bySource.get(k) || []), String(t.itemId)]);
+        }
+        const best = [...bySource.entries()].sort((a, b) => b[1].length - a[1].length)[0];
+        if (!best) throw httpError(404, "There are no past-question MCQs on this topic yet.");
+        subject = await Subject.findById(best[0]);
+        retryIds = best[1];
+        insight = { topicId: String(main._id), name: main.name };
+      } else if (retryOf !== undefined) {
         // Retry only the questions this student got wrong in one of their own results.
         if (!isObjectId(retryOf)) throw httpError(400, "Invalid result");
         const previous = await TestResult.findOne({ _id: retryOf, userId: req.userId }).select("+answers subjectId topicId");
@@ -231,7 +251,7 @@ function createTestRouter(deps) {
       if (!subject) throw httpError(404, "Subject not found");
       if (!canAccessSubject(subject, user)) throw httpError(403, "You are not allowed to take this test");
 
-      const mode = requestedMode === "review" ? "review" : requestedMode === "mistakes" ? "mistakes" : retryIds ? "retry" : topic ? "topic" : requestedMode === "random" ? "random" : "subject";
+      const mode = insight ? "insight" : requestedMode === "review" ? "review" : requestedMode === "mistakes" ? "mistakes" : retryIds ? "retry" : topic ? "topic" : requestedMode === "random" ? "random" : "subject";
       const query = retryIds
         ? { _id: { $in: retryIds }, subjectId: subject._id }
         : topic ? { topicId: topic._id } : { subjectId: subject._id };
@@ -250,6 +270,7 @@ function createTestRouter(deps) {
         const limit = Math.min(Math.max(parseInt(req.body?.limit, 10) || 30, 1), MAX_MISTAKE_QUESTIONS);
         chosen = chosen.slice(0, limit);
       }
+      if (mode === "insight") chosen = chosen.slice(0, MAX_INSIGHT_QUESTIONS);
 
       const startedAt = now();
       const session = await TestSession.create({
@@ -257,6 +278,7 @@ function createTestRouter(deps) {
         subjectId: subject._id,
         topicId: topic ? topic._id : null,
         mode,
+        ...(insight ? { insight } : {}),
         study,
         duration: study === "tutor"
           ? TUTOR_DURATION_SECONDS
@@ -269,6 +291,7 @@ function createTestRouter(deps) {
       res.status(201).json({
         sessionId: String(session._id),
         mode,
+        insight,
         study,
         subjectId: String(subject._id),
         topicId: topic ? String(topic._id) : null,
@@ -311,6 +334,7 @@ function createTestRouter(deps) {
         active: {
           sessionId: String(session._id),
           mode: session.mode,
+          insight: session.insight?.topicId ? { topicId: String(session.insight.topicId), name: session.insight.name } : null,
           study: isTutor(session) ? "tutor" : "blind",
           subjectId: String(session.subjectId),
           topicId: session.topicId ? String(session.topicId) : null,
@@ -419,6 +443,7 @@ function createTestRouter(deps) {
       res.json({
         sessionId: String(session._id),
         mode: session.mode,
+        insight: session.insight?.topicId ? { topicId: String(session.insight.topicId), name: session.insight.name } : null,
         study: isTutor(session) ? "tutor" : "blind",
         // Tutor mode: questions already checked come back with their answer and explanation.
         revealed: session.questions.filter((q) => locked.has(String(q.questionId))).map((q) => revealed(q, locked.get(String(q.questionId)))),
@@ -669,6 +694,7 @@ function createDefaultTestRouter() {
     TestSession: require("../models/TestSession"),
     TestResult: require("../models/TestResult"),
     QuestionImage: require("../models/QuestionImage"),
+    PqTag: require("../models/PqTag"),
     unlockBadges: require("../utils/badges").unlockBadges,
     afterResult: require("../utils/challenges").createAfterResult({
       User: require("../models/User"),

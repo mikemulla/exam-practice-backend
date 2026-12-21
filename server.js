@@ -295,6 +295,7 @@ app.use("/api/essays", require("./routes/essayRoutes").createDefaultEssayRouter(
 app.use("/api/class-leads", require("./routes/classLeadRoutes").createDefaultClassLeadRouter());
 app.use("/api/pictures", require("./routes/pictureRoutes").createDefaultPictureRouter());
 app.use("/api/study-plan", require("./routes/studyPlanRoutes").createDefaultStudyPlanRouter());
+app.use("/api/pq-insights", require("./routes/pqInsightRoutes").createDefaultPqInsightRouter());
 
 app.use("/api/leaderboard", createDefaultLeaderboardRouter());
 
