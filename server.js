@@ -343,6 +343,19 @@ if (process.env.PUSH_AUTO !== "off" && process.env.NODE_ENV !== "test") {
   setTimeout(pushTick, 60 * 1000).unref();
 }
 
+// Automatic check-in emails: once a day, only after an admin switches them on (Admin → Student emails).
+const checkIns = require("./routes/checkInRoutes").createDefaultCheckInRouter();
+app.use("/api/check-ins", checkIns.router);
+if (process.env.CHECKIN_AUTO !== "off" && process.env.NODE_ENV !== "test") {
+  const { isCheckInWindow } = require("./utils/autoCheckIn");
+  const checkInTick = () => {
+    if (!isCheckInWindow(new Date()) || !process.env.BREVO_API_KEY || !process.env.EMAIL_FROM_EMAIL) return;
+    checkIns.run().catch((error) => console.error("Automatic check-ins failed:", error));
+  };
+  setInterval(checkInTick, 30 * 60 * 1000).unref();
+  setTimeout(checkInTick, 2 * 60 * 1000).unref();
+}
+
 app.use("/api/notifications", notificationRoutes);
 
 app.use("/api/badges", badgeRoutes);

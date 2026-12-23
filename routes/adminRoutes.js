@@ -57,6 +57,7 @@ function createAdminRouter({
   QuickReview,
   UserActivityDay,
   UserLogin,
+  CheckInEmail = null, // keeps a record of each check-in, for "who came back"
   forgetSession = () => {},
   sendEmail = null,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -494,6 +495,7 @@ function createAdminRouter({
       if (!sendEmail) return res.status(503).json({ message: "Email isn't set up on the server" });
       const t = now();
       const rows = await loadForEmail(ids);
+      const kind = Object.hasOwn(TEMPLATES, String(req.body?.kind)) ? String(req.body.kind) : "checkin";
       const out = { sent: 0, skippedEmailsOff: 0, skippedRecent: 0, failed: 0 };
       for (const { user, results } of rows) {
         if (user.weeklyDigest === false) { out.skippedEmailsOff += 1; continue; }
@@ -503,6 +505,7 @@ function createAdminRouter({
           await sendEmail({ to: user.email, subject: mail.subject, html: mail.html, text: mail.text });
           await User.updateOne({ _id: user._id }, { $set: { lastCheckInAt: t } });
           out.sent += 1;
+          if (CheckInEmail) await CheckInEmail.create({ userId: user._id, kind, auto: false, sentAt: t }).catch((error) => console.error("Check-in record not saved:", error.message));
           if (rows.length > 1) await sleep(120);
         } catch (error) {
           console.error("Check-in email failed:", user.email, error.message);
@@ -638,6 +641,7 @@ function createDefaultAdminRouter({ forgetSession } = {}) {
     QuickReview: require("../models/QuickReview"),
     UserActivityDay: require("../models/UserActivityDay"),
     UserLogin: require("../models/UserLogin"),
+    CheckInEmail: require("../models/CheckInEmail"),
     sendEmail: require("../utils/emailClient").sendEmail,
     forgetSession,
   });
