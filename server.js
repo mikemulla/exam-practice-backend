@@ -346,6 +346,7 @@ if (process.env.PUSH_AUTO !== "off" && process.env.NODE_ENV !== "test") {
 // Automatic check-in emails: once a day, only after an admin switches them on (Admin → Student emails).
 const checkIns = require("./routes/checkInRoutes").createDefaultCheckInRouter();
 app.use("/api/check-ins", checkIns.router);
+app.use("/api/survey", require("./routes/surveyRoutes").createDefaultSurveyRouter());
 if (process.env.CHECKIN_AUTO !== "off" && process.env.NODE_ENV !== "test") {
   const { isCheckInWindow } = require("./utils/autoCheckIn");
   const checkInTick = () => {
