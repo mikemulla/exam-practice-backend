@@ -12,7 +12,7 @@ const {
   verifyUserToken,
 } = require("../middleware/authMiddleware");
 const {
-  authLimiter,
+  studentLoginLimiter,
   forgotPasswordLimiter,
   resetPasswordLimiter,
 } = require("../middleware/rateLimiter");
@@ -241,7 +241,7 @@ router.delete(
   },
 );
 
-router.post("/signup", authLimiter, signupValidation, async (req, res) => {
+router.post("/signup", studentLoginLimiter, signupValidation, async (req, res) => {
   try {
     const { fullName, email, password, courseId, level } = req.body;
 
@@ -300,7 +300,7 @@ router.post("/signup", authLimiter, signupValidation, async (req, res) => {
   }
 });
 
-router.post("/login", authLimiter, loginValidation, async (req, res) => {
+router.post("/login", studentLoginLimiter, loginValidation, async (req, res) => {
   try {
     const { email, password } = req.body;
 
