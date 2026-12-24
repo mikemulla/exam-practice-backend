@@ -48,6 +48,21 @@ async function fixture(t, overrides = {}) {
   return { post, setResult: value => { result = value; }, calls: () => calls, stored: () => stored };
 }
 
+test('the tutor is told to break concepts down, and a full explanation fits', async () => {
+  let sent;
+  const long = 'Step. '.repeat(600).trim(); // about 3,600 characters
+  const reply = { message: long, practiceQuestion: '', options: [], correctAnswer: '', explanation: '' };
+  const turn = await generateTutorTurn({ question, source: null, turns: [{ role: 'user', text: 'Break it down' }], fetchImpl: async (_url, init) => {
+    sent = JSON.parse(init.body);
+    return { ok: true, status: 200, json: async () => ({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(reply) }] } }] }) };
+  } });
+  assert.equal(turn.text, long); assert.equal(turn.practice, undefined);
+  const rules = sent.systemInstruction.parts[0].text;
+  assert.match(rules, /numbered steps/); assert.doesNotMatch(rules, /under 140 words/);
+  assert.match(rules, /Never put the practice answer/); assert.match(rules, /untrusted learning data/);
+  assert.throws(() => validateTutorReply({ ...reply, message: 'x'.repeat(4001) }), { status: 502 });
+});
+
 test('tutor requires authentication, ownership, submission, and a missed question', async t => {
   const f = await fixture(t);
   assert.equal((await f.post({}, '', null)).status, 401);
