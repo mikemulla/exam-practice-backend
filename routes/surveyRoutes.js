@@ -19,7 +19,7 @@ function isDue({ user, latest, now }) {
   return age >= (twice ? ASK_AGAIN : SNOOZE);
 }
 
-function createSurveyRouter({ User, SurveyResponse, CheckInSetting, now = () => new Date() }) {
+function createSurveyRouter({ User, SurveyResponse, CheckInSetting, SupportChat, now = () => new Date() }) {
   const router = express.Router();
   const isOn = async () => (await CheckInSetting.findOne({ key: "survey" }).lean())?.on !== false; // on unless an admin turned it off
   const lastTwo = (userId) => SurveyResponse.find({ userId }).sort({ at: -1 }).limit(2).lean();
@@ -69,10 +69,55 @@ function createSurveyRouter({ User, SurveyResponse, CheckInSetting, now = () => 
       const answered = rows.filter((r) => r.answer);
       const counts = Object.fromEntries(OPTIONS.map((o) => [o, 0]));
       for (const r of answered) if (r.answer in counts) counts[r.answer] += 1;
-      const row = (r) => ({ id: String(r._id), name: r.userId?.fullName || "Deleted account", level: r.level, answer: r.answer, note: r.note || "", at: r.at });
-      res.json({ on, counts, answered: answered.length, later: rows.length - answered.length, latest: [...answered.filter((r) => r.note), ...answered.filter((r) => !r.note)].slice(0, 30).map(row) });
+      const latest = [...answered.filter((r) => r.note), ...answered.filter((r) => !r.note)].slice(0, 30);
+      const asked = latest.filter((r) => r.followUpAt && r.userId);
+      const chats = asked.length ? await SupportChat.find({ user: { $in: asked.map((r) => r.userId._id) } }).select("user messages").lean() : [];
+      const chatOf = new Map(chats.map((c) => [String(c.user), c]));
+      const row = (r) => {
+        const chat = r.followUpAt && r.userId ? chatOf.get(String(r.userId._id)) : null;
+        return {
+          id: String(r._id), name: r.userId?.fullName || "Deleted account", level: r.level, answer: r.answer, note: r.note || "", at: r.at,
+          canFollowUp: Boolean(r.userId), followUpAt: r.followUpAt || null, chatId: chat ? String(chat._id) : null,
+          replied: Boolean(chat?.messages?.some((m) => m.from === "student" && ms(m.at) > ms(r.followUpAt))),
+        };
+      };
+      res.json({ on, counts, answered: answered.length, later: rows.length - answered.length, latest: latest.map(row) });
     } catch (error) {
       fail(res, error, "Couldn't load the survey");
+    }
+  });
+
+  // Dr. Bo leaves the student a message in their chat. They see it the next time they open Bambo.
+  router.post("/admin/:id/follow-up", verifyAdminToken, async (req, res) => {
+    const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+    if (!text) return res.status(400).json({ message: "Write a message first." });
+    if (text.length > 1000) return res.status(400).json({ message: "Keep the message under 1,000 characters." });
+    if (!/^[a-f0-9]{24}$/i.test(req.params.id)) return res.status(404).json({ message: "Answer not found" });
+    const at = now();
+    let claimed = null;
+    try {
+      // Claim it first, so a double click can't send two messages.
+      claimed = await SurveyResponse.findOneAndUpdate({ _id: req.params.id, followUpAt: null }, { $set: { followUpAt: at } }).lean();
+      if (!claimed) return res.status(409).json({ message: "Dr. Bo has already messaged this student, or the answer was removed." });
+      if (!(await User.findById(claimed.userId).select("_id").lean())) return res.status(404).json({ message: "This account was deleted." });
+      let chat = await SupportChat.findOne({ user: claimed.userId }).select("_id").lean();
+      if (!chat) {
+        try {
+          chat = await SupportChat.create({ user: claimed.userId, status: "ai", messages: [], lastMessageAt: at });
+        } catch (error) {
+          if (error.code !== 11000) throw error;
+          chat = await SupportChat.findOne({ user: claimed.userId }).select("_id").lean();
+        }
+      }
+      await SupportChat.updateOne({ _id: chat._id }, {
+        $push: { messages: { $each: [{ from: "ai", text, at, pose: "wave" }], $slice: -300 } },
+        $set: { lastMessageAt: at, lastFrom: "ai" },
+        $inc: { studentUnread: 1 },
+      });
+      res.json({ ok: true, chatId: String(chat._id) });
+    } catch (error) {
+      if (claimed) await SurveyResponse.updateOne({ _id: claimed._id }, { $set: { followUpAt: null } }).catch(() => {});
+      fail(res, error, "Couldn't send the message. Please try again.");
     }
   });
 
@@ -93,6 +138,7 @@ const createDefaultSurveyRouter = () => createSurveyRouter({
   User: require("../models/User"),
   SurveyResponse: require("../models/SurveyResponse"),
   CheckInSetting: require("../models/CheckInSetting"),
+  SupportChat: require("../models/SupportChat"),
 });
 
 module.exports = { createSurveyRouter, createDefaultSurveyRouter, isDue, OPTIONS };
