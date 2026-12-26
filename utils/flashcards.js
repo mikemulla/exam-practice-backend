@@ -20,7 +20,7 @@ const hash = (s) => crypto.createHash("sha256").update(s).digest("hex").slice(0,
 
 const sourceText = (q) => [q.questionText, ...(q.options || []), q.correctAnswer, q.explanation].join(" \n ");
 const contentId = (q, pick = "") =>
-  `${q._id}:${hash(sourceText(q))}:${pick ? `trap:${hash(pick)}` : "peel"}`;
+  `${q._id}:${hash(sourceText(q))}:${pick ? `trap2:${hash(pick)}` : "peel"}`;
 
 // ── Is every fact in the question's own text? ──
 const PLAIN = new Set(("about above after again also among because before being below between both cause caused causes common "
@@ -65,10 +65,22 @@ function checkPeel(value, q) {
   return { title, parts: list };
 }
 
+// A trap needs two THINGS that can be confused (two diagnoses, two drugs). Statements such as
+// "Is defined as bleeding in pregnancy", and true/false/except questions, have no "clues" to sort.
+const STATEMENT = new RegExp("^(?:it|they|there|this|is|are|was|were|be|has|have|had|may|might|can|cannot|could|should|must|will|would|does|do|not|no|never|always|often|usually|"
+  + "commonly|rarely|mostly|more|less|due|associated|characteri[sz]ed|defined|caused|treated|diagnosed|seen|found|known|occurs?|causes?|presents?|affects?|increases?|decreases?|"
+  + "reduces?|requires?|results?|leads?|involves?|contains?|produces?|arises?|begins?|starts?|supplies|supplied|drains?|crosses|passes|lies|forms?|gives|receives|consists?)\\b", "i");
+const isThing = (o) => o.split(" ").length <= 5 && !STATEMENT.test(o) && !/[.;:]/.test(o);
+function asksForAThing(q) {
+  const ask = clean(q.questionText).split(/(?<=[.?!])\s+/).pop();
+  return !/\b(?:except|true|false|correct|incorrect|untrue|wrong|not|least|statements?)\b/i.test(ask);
+}
+
 function canTrap(q, pick) {
   const right = clean(q.correctAnswer);
   const wrong = clean(pick);
   if (!wrong || wrong === right || !(q.options || []).some((o) => clean(o) === wrong)) return false;
+  if (!isThing(wrong) || !isThing(right) || !asksForAThing(q)) return false;
   if (wrong.length > 60 || right.length > 60) return false;
   return ![wrong, right].some((o) => /\b(?:all|none|both|neither|any) (?:of|the)\b|\babove\b|\bA and B\b/i.test(o) || !/[a-z]{3}/i.test(o));
 }
@@ -128,7 +140,7 @@ text: one or two sentences, at most 45 words, giving the main point of the expla
 const TRAP = `The student picked the wrong option. Write clues that separate the option they PICKED from the CORRECT one.
 clues: 4 to 6 short clues of at most 9 words each. Each belongs to only one of the two, and the source says so. belongsTo is "picked" or "correct". Never use the name of either option in a clue. Include clues for both.
 tip: one sentence of at most 25 words on how to tell them apart next time.
-If the source does not say enough about the picked option to write at least one fair clue for it and three in all, return an empty clues list and an empty tip.`;
+A clue must be a finding, cause, feature or use that a student could be shown on its own and match to one of the two. If the two options are not two comparable things, or the source does not say enough about the picked option to write at least one fair clue for it and three in all, return an empty clues list and an empty tip.`;
 
 const text = { type: "STRING" };
 const PEEL_SCHEMA = { type: "OBJECT", properties: { title: text, text }, required: ["title", "text"] };

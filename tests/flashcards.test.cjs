@@ -84,7 +84,7 @@ async function site(t, { session, results = [], questions = [Q], write, reserve 
 }
 const tutorSession = (over = {}) => ({ _id: SESSION, userId: UID, study: "tutor", checked: [Q._id], submittedAt: null, questions: [{ questionId: Q._id }], progress: { answers: [{ questionId: Q._id, selectedAnswer: "Trichomoniasis" }] }, ...over });
 
-test("save in Tutor mode, then it comes back tomorrow as a trap, later as tape", async (t) => {
+test("save in Tutor mode, then it comes back tomorrow as tape, later as a trap", async (t) => {
   const s = await site(t, { session: tutorSession() });
   assert.equal((await s.call("POST", "", { questionId: Q._id, sessionId: SESSION })).status, 201);
   assert.deepEqual((await s.call("GET", "/ids")).body.ids, [Q._id]);
@@ -92,7 +92,7 @@ test("save in Tutor mode, then it comes back tomorrow as a trap, later as tape",
   s.days(1);
   assert.deepEqual((await s.call("GET", "?brief=1&tz=-60")).body, { total: 1, due: 1 });
   let [card] = (await s.call("GET", "/sitting?tz=-60")).body.cards;
-  assert.equal(card.show, "trap"); assert.equal(card.trap.clues.length, 4); assert.equal(card.gotDays, 4);
+  assert.equal(card.show, "peel"); assert.equal(card.trap.clues.length, 4); assert.equal(card.gotDays, 4);
   assert.deepEqual([card.subject, card.topic], ["PQ - OBGYN", "MB 2018 - 2"]);
   assert.deepEqual(card.peel.parts.filter((p) => p.hide).map((p) => p.hide), ["candidiasis", "pregnancy", "diabetes", "antibiotic use"]);
   await s.call("POST", `/${Q._id}/review`, { result: "got", tz: -60 });
@@ -100,7 +100,7 @@ test("save in Tutor mode, then it comes back tomorrow as a trap, later as tape",
   assert.equal(s.db.Flashcard.rows[0].step, 1, "a double tap counts once");
   s.days(4);
   [card] = (await s.call("GET", "/sitting")).body.cards;
-  assert.equal(card.show, "peel"); assert.equal(card.gotDays, 10);
+  assert.equal(card.show, "trap"); assert.equal(card.gotDays, 10);
   await s.call("POST", `/${Q._id}/review`, { result: "again" });
   assert.equal(s.db.Flashcard.rows[0].step, 0);
   assert.deepEqual(s.calls, ["peel", "Trichomoniasis"], "each card is written once");
@@ -178,6 +178,16 @@ test("anything the explanation doesn't say is thrown away", () => {
   assert.equal(F.checkTrap({ clues: TRAP.clues.filter((c) => c.belongsTo === "correct"), tip: "" }, Q, "Trichomoniasis"), null, "one-sided");
   assert.equal(F.canTrap({ ...Q, options: [...Q.options, "All of the above"] }, "All of the above"), false);
   assert.equal(F.canTrap({ options: ["12", "14"], correctAnswer: "12" }, "14"), false);
+});
+
+test("no trap when the options are statements or the question asks for true, false or except", () => {
+  const aph = { questionText: "Antepartum haemorrhage", options: ["Is defined as bleeding from the genital tract in pregnancy", "May be caused by cervical carcinoma"], correctAnswer: "May be caused by cervical carcinoma" };
+  assert.equal(F.canTrap(aph, aph.options[0]), false, "the card seen live on 26 December");
+  const q = (questionText) => ({ questionText, options: ["Placenta praevia", "Placental abruption"], correctAnswer: "Placenta praevia" });
+  assert.equal(F.canTrap(q("Painless bleeding at 34 weeks. What is the most likely diagnosis?"), "Placental abruption"), true);
+  assert.equal(F.canTrap(q("She does not smoke. What is the diagnosis?"), "Placental abruption"), true);
+  for (const ask of ["All cause bleeding EXCEPT", "Which of the following is true?", "Which is NOT a cause?"]) assert.equal(F.canTrap(q(ask), "Placental abruption"), false, ask);
+  assert.equal(F.canTrap(Q, "Trichomoniasis"), true);
 });
 
 test("the plain card hides the answer inside its own sentence", () => {

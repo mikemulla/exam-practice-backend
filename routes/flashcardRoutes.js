@@ -147,8 +147,8 @@ function createFlashcardRouter({
       return {
         questionId: String(card.questionId), ...nameOf(q),
         question: { text: q.questionText, options: q.options, answer: q.correctAnswer, explanation: q.explanation, pick: card.pick || "", hasImage: Boolean(q.imageSize || q.imageContentType || q.imageName) },
-        // A question they got wrong starts with the trap, then takes turns with the tape.
-        show: trap?.status === "ready" && card.reviews % 2 === 0 ? "trap" : "peel",
+        // Every card starts with the tape. A question they got wrong then takes turns with the trap.
+        show: trap?.status === "ready" && card.reviews % 2 === 1 ? "trap" : "peel",
         peel: peel?.status === "ready" ? peel.data : F.simplePeel(q),
         trap: trap?.status === "ready" ? trap.data : null,
         gotDays: early ? null : F.GAPS_DAYS[Math.min(at + 1, F.GAPS_DAYS.length - 1)],
