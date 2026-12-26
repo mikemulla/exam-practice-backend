@@ -47,6 +47,24 @@ test('email: safe HTML, subject, links and an unsubscribe link that works', () =
   assert.equal(quiet.subject, 'Ready for a quick practice this week?');
 });
 
+test('holiday look: 20 to 31 December, New Year to 7 January, then back to normal', () => {
+  const data = { firstName: 'Ada', tests: 2, questions: 40, average: 70, change: -5, days: 2, weakest: null, reviewDue: 0, mistakes: 0 };
+  const on = (d, over = {}) => renderDigestEmail({ ...data, ...over }, { userId: oid(9), now: new Date(d) });
+  const xmas = on('2026-12-27T15:30:00Z');
+  assert.equal(xmas.subject, 'Happy holidays, Ada! Your week on Bambo: 2 tests, 70% average');
+  assert.ok(xmas.html.includes('https://bambo.example/email/happy-holidays.png'));
+  assert.ok(xmas.text.includes('Turn off weekly emails'));
+  const quiet = on('2026-12-27T15:30:00Z', { tests: 0, average: null, change: null });
+  assert.equal(quiet.subject, "Happy holidays, Ada! Here's your weekly update");
+  assert.ok(!quiet.html.includes("didn't practise"));
+  const ny = on('2027-01-03T15:30:00Z');
+  assert.ok(ny.subject.startsWith('Happy New Year, Ada!') && ny.html.includes('Welcome to 2027') && ny.html.includes('happy-new-year.png'));
+  assert.ok(on('2026-12-31T23:30:00Z').subject.startsWith('Happy New Year'), 'already January in Lagos');
+  for (const d of ['2026-12-19T15:30:00Z', '2027-01-10T15:30:00Z']) assert.equal(on(d).subject, 'Your week on Bambo: 2 tests, 70% average');
+  assert.ok(!on('2026-12-27T15:30:00Z', { firstName: 'there' }).subject.includes('there'));
+  assert.ok(!on('2026-12-27T15:30:00Z', { firstName: '<b>x' }).html.includes('<b>x'));
+});
+
 test('Sunday evening window in Lagos time', () => {
   assert.equal(isDigestWindow(new Date('2026-11-29T15:30:00Z')), true); // 16:30 Lagos
   assert.equal(isDigestWindow(new Date('2026-11-29T14:30:00Z')), false); // 15:30 Lagos

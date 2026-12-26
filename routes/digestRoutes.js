@@ -82,7 +82,7 @@ function createDigestRouter(deps) {
     const user = await User.findOne({ email }).select("fullName email").lean();
     if (!user) return res.status(404).json({ message: "No student with that email" });
     const data = await loadDigestFor({ TestResult }, user, now());
-    const mail = renderDigestEmail(data, { userId: user._id });
+    const mail = renderDigestEmail(data, { userId: user._id, now: now() });
     res.json({ subject: mail.subject, html: mail.html, data });
   });
 
@@ -94,7 +94,7 @@ function createDigestRouter(deps) {
       if (!configured()) return res.status(503).json({ message: "Email is not configured (BREVO_API_KEY / EMAIL_FROM_EMAIL)" });
       const user = await User.findOne({ email }).select("fullName email").lean();
       if (!user) return res.status(404).json({ message: "No student with that email" });
-      const mail = renderDigestEmail(await loadDigestFor({ TestResult }, user, now()), { userId: user._id });
+      const mail = renderDigestEmail(await loadDigestFor({ TestResult }, user, now()), { userId: user._id, now: now() });
       await sendEmail({ to, subject: `[Test] ${mail.subject}`, html: mail.html, text: mail.text });
       res.json({ ok: true });
     } catch (error) {
