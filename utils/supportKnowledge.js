@@ -7,7 +7,7 @@ ABOUT BAMBO
 - Students sign up with their course and class level (100L to 600L). Subjects and the leaderboard follow the class level.
 
 MENUS
-- Top menu "Study": Subjects (topic tests and quick reviews), Review (questions due for spaced review), Essay past questions (past exam essays with detailed answers), PQ insights (which topics past papers asked about), Study planner (a daily plan towards an exam), Results (every test taken), Leaderboard (how you rank this month).
+- Top menu "Study": Subjects (topic tests and quick reviews), Review (questions due for spaced review), My cards (flashcards saved from explanations), Essay past questions (past exam essays with detailed answers), PQ insights (which topics past papers asked about), Study planner (a daily plan towards an exam), Results (every test taken), Leaderboard (how you rank this month).
 - Top menu "Clinical": Clerk a patient (an AI patient to clerk, then present to the consultant), 3D anatomy (tap any bone, muscle, nerve or vessel), USMLE preparation.
 - The round avatar at the top right opens "Settings & class level" and "Log out".
 
@@ -24,6 +24,8 @@ PRACTICE
 - Report a wrong question: during or after a test, use "Report a problem" on that question, choose a reason and send. The Bambo team checks reports.
 - Request a subject: if a subject is missing, use the "Request a subject" page.
 - Challenges: students can challenge friends to the same test with a link.
+
+- My cards (flashcards): under any explanation, in Tutor mode or when reading answers after a test, tap "Save as flashcard". It is free and uses no AI credits. The card comes back the next day on Study menu → My cards. "Peel the tape" cards hide the key words: say each word, then tap the tape. A question the student got wrong can also come back as a "Trap card": sort each clue between the option they picked and the right answer. "Got it" brings a card back after 4, then 10, 25 and 60 days; "Again tomorrow" brings it back the next day. "Undo" after saving, or "Remove" on My cards, deletes it. Up to 500 cards. A card that looks plain (just the question and hidden answer) is normal.
 
 NEW ON BAMBO (December 2026)
 - 200L for MLS, Nursing, Pharmacology and Physiology: Anatomy, Biochemistry and Physiology subjects with topic tests and quick reviews (MLS and Pharmacology Anatomy, and MLS Physiology, got many more topics). They come from Bambo's own 200L question bank, the one Medicine 200L uses, and only topics on that programme's national curriculum were added. They are not the student's own school's past questions; to get those on Bambo, send them with the subject request form.
@@ -108,7 +110,7 @@ Style & Actions:
 KNOWN ROUTES:
 - /user-dashboard (Dashboard)
 - /user (Subjects & Quick Reviews)
-- /mistakes (Spaced Review of missed questions)
+- /mistakes (Spaced Review of missed questions; My cards is linked at the top of it)
 - /results (Past test results & history)
 - /leaderboard (Monthly leaderboard)
 - /clerking (Clerk a patient)

@@ -6,6 +6,7 @@ const { sendEmail } = require("../utils/emailClient");
 const User = require("../models/User");
 const Course = require("../models/Course");
 const TestResult = require("../models/TestResult");
+const Flashcard = require("../models/Flashcard");
 const { bumpResultsVersion } = require("../utils/resultsVersion");
 const {
   verifyAdminToken,
@@ -232,6 +233,7 @@ router.delete(
       if (!user) return res.status(404).json({ message: "User not found" });
 
       await TestResult.deleteMany({ userId: req.params.id });
+      await Flashcard.deleteMany({ userId: req.params.id });
 
       res.json({ message: "User and related results deleted successfully" });
     } catch (error) {
