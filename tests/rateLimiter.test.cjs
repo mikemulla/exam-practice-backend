@@ -28,3 +28,17 @@ test('one student mistyping a password does not lock out the campus', async t =>
   let last; for (let i = 0; i < 100; i++) last = await go(`s${i}@x.com`, 'no');
   assert.equal(last, 429, 'guessing across many emails is still stopped');
 });
+
+test('the visitor address comes from Cloudflare and cannot be made up', async t => {
+  const { clientIp, clientKey } = require('../utils/clientIp');
+  const r = (headers, ip = '10.1.2.3') => ({ headers, ip });
+  assert.equal(clientIp(r({ 'cf-connecting-ip': '102.89.1.1', 'x-forwarded-for': '1.1.1.1, 102.89.1.1, 172.70.1.1, 10.1.2.3' })), '102.89.1.1');
+  assert.equal(clientIp(r({ 'x-forwarded-for': '102.89.1.1, 172.70.1.1' })), '102.89.1.1');
+  assert.equal(clientIp(r({ 'cf-connecting-ip': 'nonsense' }, '::ffff:127.0.0.1')), '127.0.0.1'); assert.equal(clientIp(r({}, null)), 'unknown');
+  const k = ip => clientKey(r({ 'cf-connecting-ip': ip }));
+  assert.equal(k('2c0f:f5c0:0123:4::1'), k('2c0f:f5c0:123:4:aaaa:bbbb:cccc:dddd')); assert.notEqual(k('2c0f:f5c0:123:4::1'), k('2c0f:f5c0:123:5::1')); assert.equal(k('::1'), '0:0:0:0::/64'); assert.equal(k('102.89.1.1'), '102.89.1.1');
+  const app = express(); app.set('trust proxy', 1); app.use(express.json()); app.post('/login', studentLoginLimiter, (_q, x) => x.status(401).json({}));
+  const base = await start(t, app); let last;
+  for (let i = 0; i < 11; i++) last = (await fetch(base + '/login', { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '102.89.9.9', 'x-forwarded-for': `5.5.5.${i}` }, body: '{"email":"a@b.c"}' })).status;
+  assert.equal(last, 429, 'changing X-Forwarded-For no longer resets the count');
+});

@@ -1,14 +1,6 @@
 const rateLimit = require("express-rate-limit");
 const jwt = require("jsonwebtoken");
-
-// Helper function to safely generate IP-based keys with IPv6 support
-function ipKeyGenerator(req) {
-  const xff = req.headers["x-forwarded-for"];
-  if (xff) {
-    return xff.split(",")[0].trim();
-  }
-  return req.ip;
-}
+const { clientKey: ipKeyGenerator } = require("../utils/clientIp");
 
 // Many students share one internet address (campus Wi-Fi, mobile networks). Someone signed in
 // gets a limit of their own, so a busy class can't use up each other's.

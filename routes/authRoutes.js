@@ -2,6 +2,7 @@ const express = require("express");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const { authLimiter } = require("../middleware/rateLimiter");
+const { clientIp } = require("../utils/clientIp");
 const { verifyCode, base32Decode } = require("../utils/totp");
 const { buildAdminAlert, alertAddress, lagosTime } = require("../utils/adminAlerts");
 const { adminSessionVersion } = require("../middleware/authMiddleware");
@@ -34,7 +35,7 @@ function createAuthRouter({ store = mongoGuardStore(), compare = bcrypt.compare,
   const notify = (kind, req, extra = {}) =>
     Promise.resolve()
       .then(() => {
-        const mail = buildAdminAlert(kind, { at: now(), ip: req.ip, userAgent: req.get("user-agent"), ...extra });
+        const mail = buildAdminAlert(kind, { at: now(), ip: clientIp(req), userAgent: req.get("user-agent"), ...extra });
         return sendEmail({ to: alertAddress(), ...mail });
       })
       .catch((e) => console.error("Admin alert email failed:", e.message));
