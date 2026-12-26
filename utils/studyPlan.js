@@ -16,6 +16,7 @@ const REVISION_DAYS = 3;
 const MAX_TASKS = 6;
 const WEAK_FIRST = 2; // weak topics before missed questions and essays
 const MIN_QUESTIONS = 5; // a topic needs at least this many questions to be planned
+const PLAN_MCQS = 10; // questions in one planned topic session
 const MINUTE_CHOICES = [15, 30, 45, 60, 90, 120];
 
 const lagosDay = (date = new Date()) => new Date(date.getTime() + LAGOS_OFFSET_MS).toISOString().slice(0, 10);
@@ -86,8 +87,9 @@ function newTopicsPerDay(unpractised, daysLeft) {
   return Math.ceil(unpractised / (daysLeft - REVISION_DAYS));
 }
 
+const mcqLink = (topicId) => `/test/topic/${topicId}?limit=${PLAN_MCQS}`;
 function mcqTask(t, reason) {
-  return { key: `mcq:${t.topicId}`, type: "mcq", title: t.name, detail: `10 MCQs · ${t.subjectName}${reason ? ` · ${reason}` : ""}`, minutes: MINUTES.mcq, topicId: t.topicId, subjectId: t.subjectId, auto: true, link: `/test/topic/${t.topicId}` };
+  return { key: `mcq:${t.topicId}`, type: "mcq", title: t.name, detail: `${Math.min(PLAN_MCQS, t.questions || PLAN_MCQS)} MCQs · ${t.subjectName}${reason ? ` · ${reason}` : ""}`, minutes: MINUTES.mcq, topicId: t.topicId, subjectId: t.subjectId, auto: true, link: mcqLink(t.topicId) };
 }
 function reviewTask(t) {
   return { key: `review:${t.topicId}`, type: "review", title: t.name, detail: `Quick review · ${t.subjectName}`, minutes: MINUTES.review, topicId: t.topicId, subjectId: t.subjectId, auto: false, link: `/quick-review/topic/${t.topicId}` };
@@ -204,7 +206,7 @@ function autoDone(tasks, results) {
 }
 
 module.exports = {
-  planStamp, autoDone,
+  planStamp, autoDone, mcqLink,
   MINUTES, MINUTE_CHOICES, WEAK_BELOW, REVISION_DAYS, MAX_TASKS, MIN_QUESTIONS,
   lagosDay, longDay, validDay, addDays, courseOrder, daysBetween, dayRange, weekday, activeExam, topicStats, planForDay, forecast, newTopicsPerDay,
 };

@@ -4,7 +4,7 @@ const { rewardInvite, shortName } = require("./invites");
 const CHALLENGE_HOURS = 48;
 const MAX_ATTEMPTS = 100;
 const MAX_QUESTIONS = 100;
-const CHALLENGE_MODES = ["subject", "topic", "random"]; // tests that can be sent as a challenge
+const CHALLENGE_MODES = ["subject", "topic", "random", "short"]; // tests that can be sent as a challenge
 // No 0/O, 1/I/L: codes are often read aloud or typed from a screenshot.
 const ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 

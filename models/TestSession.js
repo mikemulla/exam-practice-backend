@@ -22,7 +22,7 @@ const testSessionSchema = new mongoose.Schema(
     userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
     subjectId: { type: mongoose.Schema.Types.ObjectId, ref: "Subject", required: true },
     topicId: { type: mongoose.Schema.Types.ObjectId, ref: "Topic", default: null },
-    mode: { type: String, enum: ["subject", "topic", "random", "retry", "mistakes", "review", "challenge", "insight"], required: true },
+    mode: { type: String, enum: ["subject", "topic", "random", "retry", "mistakes", "review", "challenge", "insight", "short"], required: true },
     // PQ insights: the topic whose past-question MCQs this test is made of.
     insight: { type: { _id: false, topicId: mongoose.Schema.Types.ObjectId, name: String }, default: null },
     // Set when the student is answering a classmate's challenge (same questions, same order).

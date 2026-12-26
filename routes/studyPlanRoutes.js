@@ -245,7 +245,13 @@ function createStudyPlanRouter({
   const taskViews = (doc) => {
     const done = new Set([...(doc?.done || []), ...(doc?.autoDone || [])]);
     const auto = new Set(doc?.autoDone || []);
-    return (doc?.tasks || []).map((t) => ({ ...t, done: done.has(t.key), doneByTest: auto.has(t.key) }));
+    return (doc?.tasks || []).map((t) => ({
+      ...t,
+      // Built here, not read from the saved day, so days saved before the limit existed also open 10 questions.
+      ...(t.type === "mcq" && t.topicId ? { link: sp.mcqLink(t.topicId) } : {}),
+      done: done.has(t.key),
+      doneByTest: auto.has(t.key),
+    }));
   };
   const progress = (tasks) => ({ total: tasks.length, done: tasks.filter((t) => t.done).length, minutes: tasks.reduce((n, t) => n + (t.minutes || 0), 0) });
 

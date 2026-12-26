@@ -13,7 +13,7 @@ const SESSION_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const MAX_ANSWERS = 2000;
 const MAX_MISTAKE_QUESTIONS = 100;
 const RESUME_AFTER_TIMEOUT_MS = 6 * 60 * 60 * 1000; // offer to submit timed-out tests for 6 hours
-const NO_COUNT_MODES = ["retry", "mistakes", "review", "challenge", "insight"]; // never counts for the leaderboard
+const NO_COUNT_MODES = ["retry", "mistakes", "review", "challenge", "insight", "short"]; // never counts for the leaderboard
 const MAX_INSIGHT_QUESTIONS = 60;
 const TUTOR_DURATION_SECONDS = SESSION_LIFETIME_MS / 1000; // Tutor mode has no timer: the session's lifetime
 const MAX_TIME_TAKEN = 86400;
@@ -149,6 +149,20 @@ async function sessionQuestions(chosen, { QuestionImage = null, random = crypto.
   }));
 }
 
+// A short topic test: questions the student has never answered come first, then the ones they last
+// got wrong, then the ones they got right longest ago. `history` is newest first, and `questions`
+// are already shuffled, so equal ones stay in random order.
+function pickShort(questions, history, limit) {
+  const last = new Map();
+  for (const r of history) for (const a of r.answers || []) {
+    const id = String(a.questionId);
+    if (!last.has(id)) last.set(id, { right: a.selectedAnswer != null && a.selectedAnswer === a.correctAnswer, at: new Date(r.createdAt).getTime() });
+  }
+  const rank = (q) => { const l = last.get(String(q._id)); return !l ? 0 : l.right ? 2 : 1; };
+  const at = (q) => last.get(String(q._id))?.at || 0;
+  return [...questions].sort((a, b) => rank(a) - rank(b) || at(a) - at(b)).slice(0, limit);
+}
+
 function createTestRouter(deps) {
   const {
     User, Subject, Topic, Question, TestSession, TestResult, unlockBadges, QuestionImage = null,
@@ -251,7 +265,7 @@ function createTestRouter(deps) {
       if (!subject) throw httpError(404, "Subject not found");
       if (!canAccessSubject(subject, user)) throw httpError(403, "You are not allowed to take this test");
 
-      const mode = insight ? "insight" : requestedMode === "review" ? "review" : requestedMode === "mistakes" ? "mistakes" : retryIds ? "retry" : topic ? "topic" : requestedMode === "random" ? "random" : "subject";
+      let mode = insight ? "insight" : requestedMode === "review" ? "review" : requestedMode === "mistakes" ? "mistakes" : retryIds ? "retry" : topic ? "topic" : requestedMode === "random" ? "random" : "subject";
       const query = retryIds
         ? { _id: { $in: retryIds }, subjectId: subject._id }
         : topic ? { topicId: topic._id } : { subjectId: subject._id };
@@ -269,6 +283,13 @@ function createTestRouter(deps) {
       if (mode === "mistakes" || mode === "review") {
         const limit = Math.min(Math.max(parseInt(req.body?.limit, 10) || 30, 1), MAX_MISTAKE_QUESTIONS);
         chosen = chosen.slice(0, limit);
+      }
+      // Study plan: "10 MCQs" on a topic. Only a real cut makes it a "short" test, which never counts as
+      // a perfect topic on the leaderboard; a topic with 10 or fewer questions is the full topic test.
+      const topicLimit = mode === "topic" ? parseInt(req.body?.limit, 10) || 0 : 0;
+      if (topicLimit > 0 && chosen.length > topicLimit) {
+        chosen = shuffle(pickShort(chosen, await loadAnswerHistory(req.userId, subject._id), topicLimit), random);
+        mode = "short";
       }
       if (mode === "insight") chosen = chosen.slice(0, MAX_INSIGHT_QUESTIONS);
 

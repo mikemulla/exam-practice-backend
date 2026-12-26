@@ -47,6 +47,8 @@ function explainPerfect(result, countedKeys, since, classSubjects = null) {
     return { ...base, counted: false, reason: "It was a Tutor mode test. Tutor mode is for practice, so it doesn't count towards the leaderboard. Take the test in Blind mode to count." };
   if (["retry", "mistakes", "review"].includes(result.mode))
     return { ...base, counted: false, reason: "Practising missed questions doesn't count towards the leaderboard." };
+  if (result.mode === "short")
+    return { ...base, counted: false, reason: "It was a short 10-question test from your study plan. Take the full topic test to count." };
   if (!result.sessionId && !result.legacyVerified)
     return { ...base, counted: false, reason: "It was taken before the update and scored on the phone, so it can't be checked." };
   if (total < MIN_QUESTIONS) return { ...base, counted: false, reason: `Tests need at least ${MIN_QUESTIONS} questions to count.` };

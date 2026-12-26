@@ -38,7 +38,7 @@ const testResultSchema = new mongoose.Schema(
     },
     mode: {
       type: String,
-      enum: ["subject", "topic", "random", "retry", "mistakes", "review", "challenge", "insight"],
+      enum: ["subject", "topic", "random", "retry", "mistakes", "review", "challenge", "insight", "short"],
       default: "subject",
     },
     // "tutor" results are practice: saved like any result, but never on the leaderboard.
