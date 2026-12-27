@@ -686,3 +686,15 @@ test("calendar: class events link to a calendar file too, covering every day of 
     assert.match(text, /UID:bambo-event-/);
   } finally { server.close(); }
 });
+
+test("essays: sittings of one exam are one choice in the form", () => {
+  const kinds = {
+    "Mid posting": ["Mid-posting exam (March)", "Mid posting exam (Apr) Batch B"],
+    "End of posting": ["End of Posting Examination, Paper II (January)", "End of posting exam (Aug) Batch A", "End of Course Assessment (March)"],
+    MB: ["3rd MB;BS Professional Degree Examination (September)", "MB exam", "MB resit exam", "3rd Professional (MBBS) Resit Examination, Paper 2 (July)"],
+    "In-course": ["In-course exam, Paper 2 (July)"],
+    "Final test": ["Final test, Paper 1 (May) Batch C"],
+  };
+  for (const [kind, names] of Object.entries(kinds)) for (const name of [kind, ...names]) assert.equal(sp.examKind(name), kind, name);
+  assert.deepEqual(sp.essayKeys(["500|Paediatrics|MB exam", "500|Paediatrics|MB resit exam", "500|Paediatrics|MB"]), ["500|Paediatrics|MB"]);
+});

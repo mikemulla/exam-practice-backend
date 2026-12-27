@@ -115,8 +115,20 @@ function subjectWords(name) {
 }
 const sameSubject = (a, b) => { const y = subjectWords(b); return [...subjectWords(a)].some((w) => y.has(w)); };
 
+// Papers are named one sitting at a time: "Mid-posting exam (March)", "End of posting exam (Apr) Batch B",
+// "3rd MB;BS Professional Degree Examination (July)". Students pick a kind of exam, not each sitting.
+function examKind(name) {
+  const s = String(name || "");
+  if (/mid[\s-]*posting/i.test(s)) return "Mid posting";
+  if (/end[\s-]*of[\s-]*(?:posting|course)/i.test(s)) return "End of posting";
+  if (/\bmb\b|mbbs|mb;?\s*bs|professional/i.test(s)) return "MB";
+  if (/in[\s-]*course/i.test(s)) return "In-course";
+  return s.replace(/\([^)]*\)/g, " ").replace(/\bbatch\s+\w+\b/gi, " ").replace(/,?\s*paper\s+(?:\d+|[ivx]+)\b/gi, " ").replace(/\s+/g, " ").trim() || "Other";
+}
 // One choice in the exam form: every paper of one kind, e.g. 500L O&G End of posting.
-const essayKey = (p) => `${p.level}|${p.subject}|${p.exam}`;
+const essayKey = (p) => `${p.level}|${p.subject}|${examKind(p.exam)}`;
+// Choices saved while sittings were listed one by one still work.
+const essayKeys = (keys) => [...new Set((keys || []).map((k) => { const [level, subject, ...exam] = String(k).split("|"); return essayKey({ level, subject, exam: exam.join("|") }); }))];
 // How many essay questions today: one, or two with 1.5 hours or more. With only 15 minutes, essays
 // and topics take turns.
 function essayCount({ budget, daysLeft }) {
@@ -259,7 +271,7 @@ function autoDone(tasks, results, essaysRead = new Set()) {
 }
 
 module.exports = {
-  planStamp, autoDone, mcqLink, subjectWords, sameSubject, essayKey, essayCount, shuffleEssays, nextEssays, essayTask,
+  planStamp, autoDone, mcqLink, subjectWords, sameSubject, examKind, essayKey, essayKeys, essayCount, shuffleEssays, nextEssays, essayTask,
   MINUTES, MINUTE_CHOICES, WEAK_BELOW, REVISION_DAYS, MAX_TASKS, MIN_QUESTIONS,
   lagosDay, longDay, validDay, addDays, courseOrder, daysBetween, dayRange, weekday, activeExam, topicStats, planForDay, forecast, newTopicsPerDay,
 };

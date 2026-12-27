@@ -65,7 +65,7 @@ async function loadPlanData(user, exam) {
   });
   const hasMistakes = results.some((r) => new Date(r.createdAt) >= since && Number(r.score) < Number(r.total));
   // The questions of the essay papers the student picked for this exam.
-  const picked = exam.essays && new Set(exam.essays);
+  const picked = exam.essays && new Set(sp.essayKeys(exam.essays));
   const mine = papers.filter((p) => (picked ? picked.has(sp.essayKey(p)) : subjects.some((s) => sp.sameSubject(s.name, p.subject))));
   let essays = [];
   if (mine.length) {
@@ -102,7 +102,7 @@ async function loadEssayGroups(user, subjects = []) {
   const groups = new Map();
   for (const p of papers) {
     const key = sp.essayKey(p);
-    const g = groups.get(key) || { key, level: p.level, subject: p.subject, exam: p.exam, papers: 0, questions: 0, from: p.year, to: p.year };
+    const g = groups.get(key) || { key, level: p.level, subject: p.subject, exam: sp.examKind(p.exam), papers: 0, questions: 0, from: p.year, to: p.year };
     g.papers += 1; g.questions += Number(p.questionCount || 0);
     g.from = Math.min(g.from, p.year); g.to = Math.max(g.to, p.year);
     groups.set(key, g);
@@ -206,7 +206,7 @@ function createStudyPlanRouter({
     return user;
   };
   const examView = (e, today) => ({
-    id: String(e._id), name: e.name, date: e.date, minutesPerDay: e.minutesPerDay, essays: e.essays || null,
+    id: String(e._id), name: e.name, date: e.date, minutesPerDay: e.minutesPerDay, essays: e.essays ? sp.essayKeys(e.essays) : null,
     subjectIds: (e.subjectIds || []).map(String), daysLeft: sp.daysBetween(today, e.date),
     eventId: e.eventId ? String(e.eventId) : null,
     calendarUrl: calendarPath({ id: e._id, name: e.name, date: e.date }),
@@ -573,7 +573,7 @@ function createStudyPlanRouter({
     const essays = {};
     if (Array.isArray(body?.essays)) {
       const open = new Set((await essayGroupsFor(user)).map((g) => g.key));
-      essays.essays = [...new Set(body.essays.map(String))].filter((k) => open.has(k)).slice(0, MAX_ESSAY_GROUPS);
+      essays.essays = sp.essayKeys(body.essays).filter((k) => open.has(k)).slice(0, MAX_ESSAY_GROUPS);
     }
     return { name, date, subjectIds: ids, minutesPerDay, ...essays };
   }
