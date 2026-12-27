@@ -19,7 +19,7 @@ PRACTICE
   - Blind: the subject's timer runs, answers and explanations show at the end. Only Blind tests count on the leaderboard.
   - Tutor: no timer. Pick an option, tap "Check answer", and Bambo shows whether it's right and the explanation straight away; then "Next question". A checked answer is locked and can't be changed. Tutor scores are saved to Results, stats and Review like any test, but never count on the leaderboard. Tutor results can't be sent as a friend challenge.
   - Every practice test can run in Tutor: topic tests, the full subject test, random mix, Review (due today) and Fix your mistakes. Friend challenges always run in Blind.
-  - After a Tutor test, the results page has "Take it in Blind for the leaderboard" to take the same test again with the timer.
+  - After a Tutor test, the results page has "Try in Blind mode": the same questions again, timed, with answers at the end.
   - An unfinished Tutor test can be picked up from the dashboard the same day, with the checked answers still shown.
 - Report a wrong question: during or after a test, use "Report a problem" on that question, choose a reason and send. The Bambo team checks reports.
 - Request a subject: if a subject is missing, use the "Request a subject" page.
@@ -46,7 +46,7 @@ CLASS NOT ON BAMBO YET (COURSE REP CARD)
 ESSAY PAST QUESTIONS (Study → Essay past questions)
 - Real essay questions from past professional exams for the student's course, each with a detailed answer written to its marks. Reading the questions and detailed answers is free.
 - The page opens at the student's own class level. They can switch level, pick a subject or year, search, or show "Not started" papers or "Saved questions". "Continue where you stopped" reopens the last question they were on.
-- On a question: read it, jot your own points under "Your points" if you like, then tap "Show the answer" for the detailed answer. "Save" adds the question to Saved questions. "Previous" and "Next" move through the paper.
+- On a question: read it, jot your own points under "Your points" if you like, then tap "Show the answer" for the detailed answer. Long parts of the answer show their main points as headings: tap one to open it, or "Open all". Bo's short lines beside the page are free. "Save" adds the question to Saved questions. "Previous" and "Next" move through the paper.
 - Bo on a question: "Explain simply", "Exam points" (what examiners look for, plus an exam tip) and "Quiz me" (one quick check question). Each uses 1 Bo credit the first time the student opens it on that question; opening it again is free. "Ask Bo a follow-up" uses 1 credit per question asked.
 - "Check my points with Bo" compares the student's own points with the detailed answer and gives Bo's estimate. It is not an official mark. It uses 1 credit and needs at least a few words.
 - If Bo can't answer, the credit is not used.

@@ -4,6 +4,7 @@ const { answerText, markUnits } = require("../essay/validate.cjs");
 
 const problem = (status, message, extra = {}) => Object.assign(new Error(message), { status, extra });
 
+const LEVELS = ["good", "partly", "missing"]; // how well each part was covered; Bo's face on the page follows it
 const RULES = `You are Bo, the study helper on Bambo, a revision site for medical and health students in Nigeria.
 You help a student with ONE essay exam question and its detailed answer.
 - Use the detailed answer as your main source. You may add standard textbook knowledge, but never contradict it. If the detailed answer looks wrong to you, say so gently and suggest checking with a lecturer.
@@ -127,12 +128,12 @@ function createEssayBo({ fetchImpl = fetch, timeoutMs = 25000 } = {}) {
     const units = markUnits(q);
     const parts = units.length ? units : [{ label: "whole", title: "Whole answer", marks: q.marks ?? null }];
     const out = await gemini({
-      task: `Compare the student's answer with the detailed answer. For each part listed, estimate the marks an examiner would likely give, never more than that part's marks; if the part has no marks, give null. Add one or two sentences of feedback naming what is missing or wrong, or what was done well. The student's answer may be brief notes; judge the content, not the style. Be fair, not generous. Then a one-sentence summary. Parts: ${JSON.stringify(parts.map((p) => ({ label: p.label, title: p.title, marks: p.marks ?? null })))}`,
+      task: `Compare the student's answer with the detailed answer. For each part listed, estimate the marks an examiner would likely give, never more than that part's marks; if the part has no marks, give null. Also give each part a level: "good" when most of what it needs is there, "partly" when some is, "missing" when little or nothing is. Add one or two sentences of feedback naming what is missing or wrong, or what was done well. The student's answer may be brief notes; judge the content, not the style. Be fair, not generous. Then a one-sentence summary. Parts: ${JSON.stringify(parts.map((p) => ({ label: p.label, title: p.title, marks: p.marks ?? null })))}`,
       contents: [material(q), { role: "user", parts: [{ text: `The student's answer:\n${clip(studentAnswer, 5000)}` }] }],
       schema: {
         type: "OBJECT",
         properties: {
-          parts: { type: "ARRAY", items: { type: "OBJECT", properties: { label: { type: "STRING" }, got: { type: "NUMBER", nullable: true }, feedback: { type: "STRING" } }, required: ["label", "got", "feedback"] } },
+          parts: { type: "ARRAY", items: { type: "OBJECT", properties: { label: { type: "STRING" }, got: { type: "NUMBER", nullable: true }, level: { type: "STRING", enum: LEVELS }, feedback: { type: "STRING" } }, required: ["label", "got", "level", "feedback"] } },
           summary: { type: "STRING" },
         },
         required: ["parts", "summary"],
@@ -145,7 +146,7 @@ function createEssayBo({ fetchImpl = fetch, timeoutMs = 25000 } = {}) {
       const g = given.get(p.label) || (Array.isArray(out.parts) ? out.parts[i] : null) || {};
       const max = p.marks ?? null;
       const got = max == null || typeof g.got !== "number" ? null : Math.max(0, Math.min(max, Math.round(g.got * 2) / 2));
-      return { label: p.label === "whole" ? "" : p.label, title: p.title, max, got, feedback: clip(g.feedback, 600) || "No feedback for this part." };
+      return { label: p.label === "whole" ? "" : p.label, title: p.title, max, got, level: LEVELS.includes(g.level) ? g.level : null, feedback: clip(g.feedback, 600) || "No feedback for this part." };
     });
     const marked = rows.every((r) => r.max != null && r.got != null);
     return {

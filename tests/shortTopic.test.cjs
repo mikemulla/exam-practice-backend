@@ -13,7 +13,7 @@ const oid = n => String(n).padStart(24, '0');
 const uid = oid(1), course = oid(2), subjectId = oid(3), topicId = oid(4);
 const chain = v => { const p = Promise.resolve(v); for (const k of ['select', 'sort', 'limit', 'lean']) p[k] = () => chain(v); return p; };
 
-async function start(t, { count = 23, history = [], body }) {
+async function start(t, { count = 23, history = [], body, before = null }) {
   const questions = Array.from({ length: count }, (_, i) => ({ _id: oid(500 + i), questionText: `Q${i}?`, options: ['A', 'B', 'C'], correctAnswer: 'C', explanation: '' }));
   const app = express(); app.use(express.json());
   app.use('/', createTestRouter({
@@ -22,7 +22,7 @@ async function start(t, { count = 23, history = [], body }) {
     Topic: { findById: async () => ({ _id: topicId, subjectId }) },
     Question: { find: () => chain(questions) },
     TestSession: { create: async d => ({ _id: oid(9), ...d }) },
-    TestResult: { find: () => chain(history) },
+    TestResult: { find: () => chain(history), findOne: (f) => chain(before && f._id === before._id && f.userId === uid ? before : null) },
     unlockBadges: async () => [],
   }));
   const server = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
@@ -67,4 +67,19 @@ test('the saved test and result accept the new type, and finishing it ticks the 
   const task = { key: `mcq:${topicId}`, type: 'mcq', auto: true, topicId };
   assert.ok(sp.autoDone([task], [{ topicId, subjectId, mode: 'short' }]).has(task.key));
   assert.equal(sp.mcqLink(topicId), `/test/topic/${topicId}?limit=10`);
+});
+
+test('"Try in Blind mode" gives the very same questions, and part of a topic still never counts', async t => {
+  const before = { _id: oid(77), ...answered(5, 15, true, '2026-12-27') };
+  const body = { limit: 10, study: 'blind', sameAs: before._id };
+  const same = await start(t, { body, before, history: [before] });
+  assert.equal(same.mode, 'short'); assert.equal(same.study, 'blind');
+  assert.deepEqual(ids(same), range(5, 15));
+  // Someone else's result, or questions that are gone: an ordinary short test.
+  const other = await start(t, { body });
+  assert.equal(other.questions.length, 10); assert.equal(other.mode, 'short');
+  const gone = await start(t, { count: 4, body, before });
+  assert.equal(gone.questions.length, 4); assert.equal(gone.mode, 'topic');
+  const random = await start(t, { body: { topicId: undefined, subjectId, mode: 'random', limit: 10, sameAs: before._id }, before });
+  assert.equal(random.mode, 'random'); assert.deepEqual(ids(random), range(5, 15));
 });

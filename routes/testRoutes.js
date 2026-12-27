@@ -272,7 +272,16 @@ function createTestRouter(deps) {
       const docs = await Question.find(query)
         .select(QUESTION_FIELDS)
         .lean();
-      const unique = Array.from(new Map(docs.map((q) => [String(q._id), q])).values());
+      let unique = Array.from(new Map(docs.map((q) => [String(q._id), q])).values());
+      // "Try in Blind mode" after a Tutor test: the very same questions, from one of their own results.
+      // If none of them exist any more, it's an ordinary new test.
+      let partOfTopic = false;
+      if (isObjectId(req.body?.sameAs)) {
+        const before = await TestResult.findOne({ _id: req.body.sameAs, userId: req.userId }).select("+answers");
+        const ids = new Set((before?.answers || []).map((a) => String(a.questionId)));
+        const same = unique.filter((q) => ids.has(String(q._id)));
+        if (same.length) { partOfTopic = same.length < unique.length; unique = same; }
+      }
       if (unique.length === 0) throw httpError(404, "There are no questions in this test yet.");
 
       let chosen = shuffle(unique, random);
@@ -287,7 +296,8 @@ function createTestRouter(deps) {
       // Study plan: "10 MCQs" on a topic. Only a real cut makes it a "short" test, which never counts as
       // a perfect topic on the leaderboard; a topic with 10 or fewer questions is the full topic test.
       const topicLimit = mode === "topic" ? parseInt(req.body?.limit, 10) || 0 : 0;
-      if (topicLimit > 0 && chosen.length > topicLimit) {
+      if (mode === "topic" && partOfTopic) mode = "short";
+      else if (topicLimit > 0 && chosen.length > topicLimit) {
         chosen = shuffle(pickShort(chosen, await loadAnswerHistory(req.userId, subject._id), topicLimit), random);
         mode = "short";
       }
