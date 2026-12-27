@@ -1,5 +1,6 @@
 const crypto = require("crypto");
 const express = require("express");
+const { adFreeUntil: paidUntil } = require("../utils/adFree");
 
 // Paid features, paid on Paystack's own page:
 //  - ad-free: ₦1,000 for 30 days without ads
@@ -83,10 +84,7 @@ function createBillingRouter({
 
   // Once the live key is in, test payments (no real money) no longer remove ads.
   async function adFreeUntil(userId) {
-    const filter = { user: userId, status: "success", purpose: { $ne: "ai_credits" } };
-    if (!testMode) filter.mode = { $ne: "test" };
-    const p = await Payment.findOne(filter).sort({ grantedUntil: -1 }).select("grantedUntil").lean();
-    return p?.grantedUntil && new Date(p.grantedUntil) > now() ? new Date(p.grantedUntil) : null;
+    return paidUntil({ Payment, userId, testMode, at: now() });
   }
   // The student's AI credits: free ones left today (reset daily) and bonus ones (bought or from invites).
   async function creditStatus(userId) {

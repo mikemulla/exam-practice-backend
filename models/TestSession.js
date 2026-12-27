@@ -34,7 +34,7 @@ const testSessionSchema = new mongoose.Schema(
     checked: { type: [mongoose.Schema.Types.ObjectId], default: [] },
     questions: { type: [sessionQuestionSchema], default: [] },
     startedAt: { type: Date, required: true, default: Date.now },
-    // Sessions are deleted automatically one day after they start.
+    // Sessions are deleted automatically a week after they start.
     expiresAt: { type: Date, required: true },
     submittedAt: { type: Date, default: null },
     stopped: { type: Boolean, default: false },

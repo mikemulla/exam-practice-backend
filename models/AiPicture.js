@@ -5,10 +5,10 @@ const mongoose = require("mongoose");
 // gets the saved picture instead of a new drawing. Custom requests have no key.
 const aiPictureSchema = new mongoose.Schema(
   {
-    // "review:<quickReviewId>" or "question:<questionId>". Removed when a picture fails or is hidden,
+    // "review:<quickReviewId>", "question:<questionId>" or "essay:<questionId>:…" (a diagram in an essay answer). Removed when a picture fails or is hidden,
     // so the next request draws a fresh one.
     key: { type: String, default: undefined },
-    kind: { type: String, enum: ["review", "question", "custom"], required: true },
+    kind: { type: String, enum: ["review", "question", "essay", "custom"], required: true },
     title: { type: String, default: "", maxlength: 200 },
     request: { type: String, default: "", maxlength: 300 }, // what the student typed, if anything
     sourceRef: { type: String, default: "" }, // e.g. "topic:<id>" or "result:<id>/<questionId>", for admin

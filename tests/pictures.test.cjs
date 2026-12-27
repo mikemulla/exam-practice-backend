@@ -73,7 +73,7 @@ function collection(docs = [], uniques = [], defaults = {}) {
 function setup({ bonus = 0, env = { ANTHROPIC_API_KEY: "a", OPENAI_API_KEY: "o" }, result = null } = {}) {
   // Schema defaults the real model fills in.
   const Picture = collection([], [{ fields: ["key"], when: (d) => typeof d.key === "string" }], { hidden: false, approved: false, reportCount: 0, unlocks: 0, reports: [] });
-  const Unlock = collection([], [{ fields: ["userId", "pictureId"] }, { fields: ["userId"], when: (d) => d.free === true }]);
+  const Unlock = collection([], [{ fields: ["userId", "pictureId"] }, { fields: ["userId", "freeDay"], when: (d) => typeof d.freeDay === "string" }]);
   const Users = collection([
     { _id: oid(1), tutorBonus: bonus },
     { _id: oid(2), tutorBonus: bonus },
@@ -94,8 +94,10 @@ function setup({ bonus = 0, env = { ANTHROPIC_API_KEY: "a", OPENAI_API_KEY: "o" 
     load: {
       review: async (topicId) => ({ key: `review:r-${topicId}`, kind: "review", title: "Twins", text: "DCDA, MCDA, MCMA", sourceRef: `topic:${topicId}` }),
       question: async (resultId, questionId) => ({ key: `question:${questionId}`, kind: "question", title: "Q", text: "stem", sourceRef: `result:${resultId}/${questionId}` }),
+      diagram: async (questionId, section, block) => ({ key: `essay:${questionId}:${section}:${block}:v`, kind: "essay", title: "Cervical cancer", text: "flow chart", sourceRef: "essay" }),
     },
     take: async (id, max) => { const n = counters.get(id) || 0; if (n >= max) return false; counters.set(id, n + 1); return true; },
+    taken: async (id) => counters.get(id) || 0,
     maker,
     now: () => new Date(clock.t),
     runJob: (fn) => jobs.push(fn),
@@ -339,4 +341,35 @@ test("the drawing prompt lists every label exactly", () => {
   const p = drawingPrompt(brief);
   assert.match(p, /"Medial to vessels"/);
   assert.doesNotMatch(p, /Do not repeat/);
+});
+
+test("one free picture a day, a site-wide limit on free new drawings, and never a surprise charge", async () => {
+  const start = clock.t;
+  const { app, jobs, Users, counters } = setup({ bonus: 100, env: { ANTHROPIC_API_KEY: "a", OPENAI_API_KEY: "o", FREE_PICTURES_DAILY: "2" } });
+  const diagram = (n) => ({ kind: "essay", questionId: oid(n), section: 0, block: 3 });
+  const quote = (u, n) => call(app, "GET", `/api/pictures/quote?kind=essay&questionId=${oid(n)}&section=0&block=3`, u);
+  const a = await call(app, "POST", "/api/pictures", oid(1), { ...diagram(10), free: true });
+  assert.equal(a.status, 202); assert.equal(a.body.free, true); await runJobs(jobs);
+  const b = await call(app, "POST", "/api/pictures", oid(1), { ...diagram(11), free: true });
+  assert.equal(b.status, 409, "they tapped free, so credits are not taken instead"); assert.equal(Users.docs[0].tutorBonus, 100);
+  assert.equal((await quote(oid(1), 11)).body.firstFree, false);
+  assert.equal((await call(app, "POST", "/api/pictures", oid(1), diagram(11))).body.charged, 25); await runJobs(jobs);
+  // The site's free drawings for today are finished: a saved one still opens free.
+  counters.set([...counters.keys()].find((k) => k.startsWith("pic-free-day:")), 2);
+  assert.deepEqual([(await quote(oid(2), 12)).body.firstFree, (await quote(oid(2), 12)).body.freeFull], [false, true]);
+  assert.equal((await call(app, "POST", "/api/pictures", oid(2), { ...diagram(12), free: true })).body.reason, "free_full");
+  assert.equal((await quote(oid(2), 10)).body.firstFree, true);
+  const saved = await call(app, "POST", "/api/pictures", oid(2), { ...diagram(10), free: true });
+  assert.deepEqual([saved.body.saved, saved.body.free, saved.body.charged], [true, true, 0]);
+  clock.t += 24 * 60 * 60 * 1000; // tomorrow
+  assert.equal((await quote(oid(1), 13)).body.firstFree, true);
+  clock.t = start;
+});
+
+test("a diagram is drawn from the words in its box only, not the rest of the essay", () => {
+  const { diagramMaterial } = require("../routes/pictureRoutes");
+  const q = { _id: oid(5), text: "Discuss cervical cancer", topic: "Cervical cancer", answer: { sections: [{ heading: "Pathogenesis", body: [{ type: "p", text: "**HPV** 16 and 18" }, { type: "note", label: "Diagram", text: "Draw a flow chart." }, { type: "note", label: "Exam tip", text: "x" }] }] } };
+  const m = diagramMaterial(q, { subject: "O&G" }, 0, 1);
+  assert.match(m.text, /Draw a flow chart\./); assert.doesNotMatch(m.text, /HPV|Discuss/); assert.match(m.key, /^essay:.*:0:1:[a-f0-9]{10}$/);
+  assert.throws(() => diagramMaterial(q, {}, 0, 2), /no diagram/i); assert.throws(() => diagramMaterial(q, {}, 9, 9), /no diagram/i);
 });

@@ -43,6 +43,8 @@ const testResultSchema = new mongoose.Schema(
     },
     // "tutor" results are practice: saved like any result, but never on the leaderboard.
     study: { type: String, enum: ["blind", "tutor"], default: "blind" },
+    // Taken from a topic saved on the phone (routes/offlineRoutes.js): never on the leaderboard.
+    offline: { type: Boolean, default: undefined },
     submissionId: { type: String },
     sessionId: { type: mongoose.Schema.Types.ObjectId, ref: "TestSession", default: null },
     submittedAt: { type: Date },

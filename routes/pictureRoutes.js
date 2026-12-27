@@ -1,7 +1,10 @@
 const express = require("express");
+const crypto = require("crypto");
 const mongoose = require("mongoose");
 const AiPicture = require("../models/AiPicture");
 const AiPictureUnlock = require("../models/AiPictureUnlock");
+const EssayPaper = require("../models/EssayPaper");
+const EssayQuestion = require("../models/EssayQuestion");
 const QuickReview = require("../models/QuickReview");
 const TestResult = require("../models/TestResult");
 const TutorQuota = require("../models/TutorQuota");
@@ -15,6 +18,10 @@ const {
 
 const STUCK_MS = 6 * 60 * 1000; // a drawing that takes longer than this has died (e.g. a server restart)
 const USER_DAILY_NEW = 10;
+// Every student gets one free picture a day. Opening a saved one costs Bambo nothing; a new drawing is
+// paid for by Bambo, so only this many a day are free across the whole site (FREE_PICTURES_DAILY on Render).
+const FREE_NEW_PER_DAY = 20;
+const lagosDay = (now) => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Lagos" }).format(now);
 const dayOf = (now) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(now);
 const validId = (v) => typeof v === "string" && mongoose.isValidObjectId(v);
 const clip = (s, n) => { const t = String(s || "").replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
@@ -49,14 +56,39 @@ async function loadQuestion(resultId, questionId, userId) {
   return { key: `question:${questionId}`, kind: "question", title: clip(q.questionText, 120), text, sourceRef: `result:${resultId}/${questionId}` };
 }
 
+// A diagram the detailed answer of an essay question asks for. Shared by everyone, so it is drawn once.
+async function loadDiagram(questionId, section, block, userId) {
+  if (!validId(questionId)) throw problem(400, "Invalid question link.");
+  const q = await EssayQuestion.findById(questionId).lean();
+  const paper = q && (await EssayPaper.findById(q.paper).lean());
+  const user = await User.findById(userId).select("courseId").lean();
+  const visible = q && !q.hidden && (q.answerSource !== "written" || q.reviewed);
+  if (!visible || !paper || paper.status !== "published" || !user || String(paper.courseId) !== String(user.courseId)) throw problem(404, "This question isn't available.");
+  return diagramMaterial(q, paper, section, block);
+}
+function diagramMaterial(q, paper, section, block) {
+  const s = q.answer?.sections?.[section];
+  const note = s?.body?.[block];
+  if (note?.type !== "note" || !/diagram/i.test(note.label || "")) throw problem(404, "There's no diagram here.");
+  // If the answer is edited, its diagram gets a fresh drawing.
+  const version = crypto.createHash("sha256").update(note.text).digest("hex").slice(0, 10);
+  return {
+    key: `essay:${q._id}:${section}:${block}:${version}`, kind: "essay", title: clip(q.topic || paper.subject, 120),
+    // Only the words in the diagram box are drawn, not the rest of the essay.
+    text: `Draw exactly this diagram, with every step and label it names, and nothing else:\n${note.text.replace(/\*\*/g, "")}\n\n(Topic, for context only: ${clip(q.topic || paper.subject, 120)})`,
+    sourceRef: `essay:${q._id}/${section}/${block}`,
+  };
+}
+
 function createPictureRouter({
   Picture = AiPicture,
   Unlock = AiPictureUnlock,
   Users = User,
   authenticate = verifyUserToken,
   adminAuth = verifyAdminToken,
-  load = { review: loadReview, question: loadQuestion },
+  load = { review: loadReview, question: loadQuestion, diagram: loadDiagram },
   take = (id, max, now) => takeQuota(TutorQuota, id, max, now),
+  taken = async (id) => Number((await TutorQuota.findById(id).select("count").lean())?.count || 0),
   maker = makePicture,
   env = process.env,
   now = () => new Date(),
@@ -96,6 +128,7 @@ function createPictureRouter({
   function source(input, userId) {
     if (input.kind === "review") return load.review(String(input.topicId || ""), userId);
     if (input.kind === "question") return load.question(String(input.resultId || ""), String(input.questionId || ""), userId);
+    if (input.kind === "essay") return load.diagram(String(input.questionId || ""), Number(input.section), Number(input.block), userId);
     throw problem(400, "Choose a quick review or a question to draw.");
   }
 
@@ -103,18 +136,21 @@ function createPictureRouter({
     const user = await Users.findById(userId).select("tutorBonus").lean();
     return Math.max(0, Number(user?.tutorBonus || 0));
   }
-  const hasFree = async (userId) => !(await Unlock.exists({ userId, free: true }));
+  const hasFree = async (userId) => !(await Unlock.exists({ userId, freeDay: lagosDay(now()) }));
+  const freeNewKey = () => `pic-free-day:${lagosDay(now())}`;
+  const freeNewMax = () => envNumber(env, "FREE_PICTURES_DAILY", FREE_NEW_PER_DAY);
 
-  // Charge for a picture and record that this student may open it. First picture is free.
-  async function payFor(userId, pictureId, price) {
-    if (await hasFree(userId)) {
+  // Charge for a picture and record that this student may open it. One a day is free.
+  async function payFor(userId, pictureId, price, mayBeFree = true, onlyFree = false) {
+    if (mayBeFree && (await hasFree(userId))) {
       try {
-        await Unlock.create({ userId, pictureId, credits: 0, free: true });
+        await Unlock.create({ userId, pictureId, credits: 0, freeDay: lagosDay(now()) });
         return { credits: 0, free: true };
       } catch (error) {
         if (error.code !== 11000) throw error; // lost a race for the free picture: pay instead
       }
     }
+    if (onlyFree) throw problem(409, "You've already used today's free picture. The next one is free tomorrow.", { reason: "free_used" });
     const spent = await Users.findOneAndUpdate({ _id: userId, tutorBonus: { $gte: price } }, { $inc: { tutorBonus: -price } }, { new: true });
     if (!spent) {
       const balance = await balanceOf(userId);
@@ -278,7 +314,9 @@ function createPictureRouter({
         pictureId: mine ? String(saved._id) : null,
         priceNew: PICTURE_NEW_CREDITS,
         priceSaved: PICTURE_SAVED_CREDITS,
-        firstFree: await hasFree(req.userId),
+        firstFree: (await hasFree(req.userId)) && (Boolean(saved) || (await taken(freeNewKey())) < freeNewMax()),
+        freeDaily: true,
+        freeFull: !saved && (await taken(freeNewKey())) >= freeNewMax(), // today's free drawings are used up, site-wide
         balance: await balanceOf(req.userId),
       });
     } catch (error) { respond(error, res); }
@@ -297,7 +335,7 @@ function createPictureRouter({
         const mine = await Unlock.exists({ userId: req.userId, pictureId: existing._id });
         let paid = { credits: 0, free: false };
         if (!mine) {
-          paid = await payFor(req.userId, existing._id, PICTURE_SAVED_CREDITS);
+          paid = await payFor(req.userId, existing._id, PICTURE_SAVED_CREDITS, true, body.free === true);
           await Picture.updateOne({ _id: existing._id }, { $inc: { unlocks: 1 }, $set: { lastOpenedAt: now() } });
         }
         return res.json(publicPicture(existing, { saved: true, charged: paid.credits, free: paid.free }));
@@ -309,7 +347,9 @@ function createPictureRouter({
       }
 
       // A new drawing.
-      const freeLeft = await hasFree(req.userId);
+      let freeLeft = (await hasFree(req.userId)) && (await taken(freeNewKey())) < freeNewMax();
+      // They tapped "free": never charge credits instead without asking.
+      if (body.free === true && !freeLeft) throw problem(409, "Today's free drawings have just run out. Saved pictures still open free, and there are more free drawings tomorrow.", { reason: "free_full" });
       if (!freeLeft) {
         const balance = await balanceOf(req.userId);
         if (balance < PICTURE_NEW_CREDITS) {
@@ -329,6 +369,9 @@ function createPictureRouter({
         throw problem(429, "Dr. Bo has drawn all the pictures he can for today. Please try again tomorrow.");
       }
 
+      if (freeLeft) freeLeft = await take(freeNewKey(), freeNewMax(), t);
+      if (body.free === true && !freeLeft) throw problem(409, "Today's free drawings have just run out. Saved pictures still open free, and there are more free drawings tomorrow.", { reason: "free_full" });
+
       let pic;
       try {
         pic = await Picture.create({
@@ -344,7 +387,7 @@ function createPictureRouter({
       }
       let paid;
       try {
-        paid = await payFor(req.userId, pic._id, PICTURE_NEW_CREDITS);
+        paid = await payFor(req.userId, pic._id, PICTURE_NEW_CREDITS, freeLeft, body.free === true);
       } catch (error) {
         await Picture.deleteOne({ _id: pic._id });
         throw error;
@@ -409,4 +452,4 @@ function respond(error, res) {
 }
 
 const createDefaultPictureRouter = () => createPictureRouter();
-module.exports = { createPictureRouter, createDefaultPictureRouter, loadReview, loadQuestion };
+module.exports = { createPictureRouter, createDefaultPictureRouter, loadReview, loadQuestion, diagramMaterial };

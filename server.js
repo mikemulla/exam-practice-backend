@@ -294,6 +294,7 @@ app.use("/api/support", require("./routes/supportRoutes").createDefaultSupportRo
 app.use("/api/essays", require("./routes/essayRoutes").createDefaultEssayRouter());
 app.use("/api/class-leads", require("./routes/classLeadRoutes").createDefaultClassLeadRouter());
 app.use("/api/pictures", require("./routes/pictureRoutes").createDefaultPictureRouter());
+app.use("/api/offline", require("./routes/offlineRoutes").createDefaultOfflineRouter());
 app.use("/api/study-plan", require("./routes/studyPlanRoutes").createDefaultStudyPlanRouter());
 app.use("/api/flashcards", require("./routes/flashcardRoutes").createDefaultFlashcardRouter());
 app.use("/api/pq-insights", require("./routes/pqInsightRoutes").createDefaultPqInsightRouter());

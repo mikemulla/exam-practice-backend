@@ -9,13 +9,15 @@ const { computeSchedule, DAY } = require("../utils/spacedReview");
 const MAX_RANDOM_QUESTIONS = 200;
 const DEFAULT_DURATION_SECONDS = 300;
 const TIME_GRACE_SECONDS = 120; // allowance for slow networks when capping timeTaken
-const SESSION_LIFETIME_MS = 24 * 60 * 60 * 1000;
+const DAY_SECONDS = 24 * 60 * 60;
+// Kept a week, so a test finished without internet can still be sent when the student is back online.
+const SESSION_LIFETIME_MS = 7 * DAY_SECONDS * 1000;
 const MAX_ANSWERS = 2000;
 const MAX_MISTAKE_QUESTIONS = 100;
 const RESUME_AFTER_TIMEOUT_MS = 6 * 60 * 60 * 1000; // offer to submit timed-out tests for 6 hours
 const NO_COUNT_MODES = ["retry", "mistakes", "review", "challenge", "insight", "short"]; // never counts for the leaderboard
 const MAX_INSIGHT_QUESTIONS = 60;
-const TUTOR_DURATION_SECONDS = SESSION_LIFETIME_MS / 1000; // Tutor mode has no timer: the session's lifetime
+const TUTOR_DURATION_SECONDS = DAY_SECONDS; // Tutor mode has no timer: it can be picked up again for a day
 const MAX_TIME_TAKEN = 86400;
 const isTutor = (session) => session?.study === "tutor";
 
@@ -617,7 +619,10 @@ function createTestRouter(deps) {
       }
 
       const submittedAt = now();
-      const elapsed = Math.round((submittedAt - new Date(session.startedAt)) / 1000);
+      // Finished without internet and sent later: the phone says how long the test really took.
+      const sinceStart = Math.round((submittedAt - new Date(session.startedAt)) / 1000);
+      const reported = req.body?.late === true ? Math.round(Number(req.body?.timeTaken)) : NaN;
+      const elapsed = reported > 0 ? Math.min(reported, sinceStart) : sinceStart;
       const timeTaken = Math.max(0, Math.min(elapsed, isTutor(session) ? MAX_TIME_TAKEN : session.duration + TIME_GRACE_SECONDS, MAX_TIME_TAKEN));
 
       // Claim the session atomically so two simultaneous submits can't both save a result.

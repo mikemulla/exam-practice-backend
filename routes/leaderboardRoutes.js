@@ -21,6 +21,7 @@ function perfectKey(result) {
   // Only tests the server marked: new test sessions, or older results saved with their answers
   // (those were re-marked on the server too). Older phone-scored results can't be trusted.
   if (!result.sessionId && !result.legacyVerified) return null;
+  if (result.offline) return null; // taken without internet: the answers were on the phone
   if (result.study === "tutor") return null; // Tutor mode is practice: answers are shown as you go
   if (!(total >= MIN_QUESTIONS) || Number(result.score) !== total) return null;
 
@@ -43,6 +44,8 @@ function explainPerfect(result, countedKeys, since, classSubjects = null) {
   if (classSubjects && result.subjectId && !classSubjects.has(String(result.subjectId)))
     return { ...base, counted: false, reason: "That test was from another level. Only your own class's subjects count towards the leaderboard." };
   if (since && at < since) return { ...base, counted: false, reason: "It was before this month. Switch to All time to see it." };
+  if (result.offline)
+    return { ...base, counted: false, reason: "You took it without internet. Offline tests count towards your scores and Review, but not the leaderboard." };
   if (result.study === "tutor")
     return { ...base, counted: false, reason: "It was a Tutor mode test. Tutor mode is for practice, so it doesn't count towards the leaderboard. Take the test in Blind mode to count." };
   if (["retry", "mistakes", "review"].includes(result.mode))
@@ -111,6 +114,7 @@ async function buildBoard({ User, TestResult, Subject, courseId, level, period, 
   const base = {
     userId: { $in: ids },
     total: { $gte: MIN_QUESTIONS },
+    offline: { $ne: true },
     $expr: { $eq: ["$score", "$total"] },
   };
   if (since) base.createdAt = { $gte: since };
@@ -120,7 +124,7 @@ async function buildBoard({ User, TestResult, Subject, courseId, level, period, 
     base.subjectId = { $in: subjects.map((x) => x._id) };
     subjectIds = new Set(subjects.map((x) => String(x._id)));
   }
-  const fields = "userId subjectId topicId mode study score total sessionId createdAt submittedAt";
+  const fields = "userId subjectId topicId mode study offline score total sessionId createdAt submittedAt";
   const [sessionResults, legacyResults] = await Promise.all([
     TestResult.find({ ...base, sessionId: { $ne: null } }).select(fields).lean(),
     TestResult.find({ ...base, sessionId: null, "answers.0": { $exists: true } }).select(fields).lean(),
@@ -166,7 +170,7 @@ function createLeaderboardRouter({ User, Course, TestResult, Subject = null, now
       try {
         const latest = await TestResult.findOne({ userId: req.userId, total: { $gte: 1 }, $expr: { $eq: ["$score", "$total"] } })
           .sort({ createdAt: -1 })
-          .select("+answers userId subjectId topicId mode study score total sessionId createdAt submittedAt")
+          .select("+answers userId subjectId topicId mode study offline score total sessionId createdAt submittedAt")
           .lean();
         if (latest) {
           const myKeys = new Map();
