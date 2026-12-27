@@ -14,6 +14,7 @@ const taskSchema = new mongoose.Schema(
     link: { type: String, default: "" },
     auto: { type: Boolean, default: false }, // ticks itself when they finish a matching test
     carried: { type: String, default: null }, // the day it was moved from
+    added: { type: Boolean, default: false }, // an essay question the student added to today by hand
   },
   { _id: false },
 );

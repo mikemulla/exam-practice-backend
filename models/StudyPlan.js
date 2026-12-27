@@ -8,6 +8,9 @@ const examSchema = new mongoose.Schema(
     date: { type: String, required: true }, // Lagos calendar day, "YYYY-MM-DD"
     subjectIds: [{ type: mongoose.Schema.Types.ObjectId, ref: "Subject" }],
     minutesPerDay: { type: Number, default: 45 },
+    // Essay papers it covers, as "level|subject|exam". Unset on exams saved before this choice existed:
+    // those use the papers whose subject matches the exam's subjects.
+    essays: { type: [String], default: undefined },
     eventId: { type: mongoose.Schema.Types.ObjectId, ref: "ClassEvent", default: null }, // added from a class event
   },
   { timestamps: true },

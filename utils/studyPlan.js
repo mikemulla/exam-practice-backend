@@ -5,6 +5,7 @@
 //   - topics they've never practised are spread evenly over the days left, so every topic gets
 //     at least one session before the exam (quick review first, then 10 MCQs);
 //   - weak topics (last score under 70%) come next, weakest first;
+//   - one essay question a day (two with 1.5 hours or more) from the past papers they picked, mixed in;
 //   - "Go over your missed questions" when they have recent wrong answers;
 //   - the last 3 days switch to a timed mixed test plus the weakest topics.
 // Days are Lagos calendar days ("YYYY-MM-DD"), like the rest of the app.
@@ -95,6 +96,52 @@ function reviewTask(t) {
   return { key: `review:${t.topicId}`, type: "review", title: t.name, detail: `Quick review · ${t.subjectName}`, minutes: MINUTES.review, topicId: t.topicId, subjectId: t.subjectId, auto: false, link: `/quick-review/topic/${t.topicId}` };
 }
 
+// Subjects and essay papers are named by different people: "OBGYN", "PQ - OBGYN", "O&G" and
+// "Obstetrics & Gynaecology" are one subject, and so are "PAEDS" and "Paediatrics".
+const SAME_SUBJECT = [
+  [/\bo\s*(?:&|and|\/)\s*g\b|\bob\s*[-/]?\s*gyn\w*|\bobst\w*|\bgyn(?:a?e)?\w*/g, " obgyn "],
+  [/\bpa?ed(?:s|iatrics?)?\b/g, " paediatrics "],
+  [/\bpharm(?:acology)?\b/g, " pharmacology "],
+  [/\bphysio(?:logy)?\b/g, " physiology "],
+  [/\bbiochem(?:istry)?\b/g, " biochemistry "],
+  [/\bpsych(?:iatry)?\b/g, " psychiatry "],
+  [/\bcomm?(?:unity)?\.?\s+(?:health|med(?:icine)?)\b/g, " communityhealth "],
+];
+const NOT_SUBJECT = new Set(["and", "the", "for", "practice", "set", "past", "question", "questions", "picture", "pictures", "test", "tests", "mcq", "mcqs", "essay", "essays"]);
+function subjectWords(name) {
+  let s = String(name || "").toLowerCase();
+  for (const [pattern, word] of SAME_SUBJECT) s = s.replace(pattern, word);
+  return new Set(s.split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !NOT_SUBJECT.has(w)));
+}
+const sameSubject = (a, b) => { const y = subjectWords(b); return [...subjectWords(a)].some((w) => y.has(w)); };
+
+// One choice in the exam form: every paper of one kind, e.g. 500L O&G End of posting.
+const essayKey = (p) => `${p.level}|${p.subject}|${p.exam}`;
+// How many essay questions today: one, or two with 1.5 hours or more. With only 15 minutes, essays
+// and topics take turns.
+function essayCount({ budget, daysLeft }) {
+  if (budget < 30) return daysLeft % 2 === 0 ? 1 : 0;
+  const other = daysLeft <= REVISION_DAYS ? MINUTES.mock : MINUTES.mcq;
+  return Math.min(budget >= 90 ? 2 : 1, Math.floor((budget + 3 - other) / MINUTES.essay));
+}
+// Shuffles the chosen papers' questions together. The order is fixed for one exam, so a question that
+// wasn't done yesterday comes back today.
+function shuffleEssays(essays, seed) {
+  const rank = (id) => { let h = 2166136261; for (const ch of `${seed}:${id}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); h ^= h >>> 15; return Math.imul(h, 2246822519) >>> 0; };
+  return [...essays].sort((a, b) => rank(a.id) - rank(b.id));
+}
+// Questions not read yet; once all are read, go round again.
+function nextEssays(essays, n, { skip = new Set(), turn = 0 } = {}) {
+  if (n < 1) return [];
+  const left = essays.filter((e) => !skip.has(`essay:${e.id}`));
+  const unread = left.filter((e) => !e.read);
+  if (unread.length) return unread.slice(0, n);
+  return left.map((_, i) => left[(i + turn * n) % left.length]).slice(0, n);
+}
+function essayTask(q) {
+  return { key: `essay:${q.id}`, type: "essay", title: q.topic ? `Essay: ${q.topic}` : "Essay question", detail: q.title, minutes: MINUTES.essay, auto: true, link: `/essays/q/${q.id}` };
+}
+
 /**
  * Today's tasks.
  * @param {object} o
@@ -104,7 +151,7 @@ function reviewTask(t) {
  * @param {string[]} o.pinned  topic ids the student added to their plan
  * @param {boolean} o.hasMistakes
  * @param {Map<string,string>} o.subjectNames
- * @param {Array<{id:string,title:string}>} o.essays  published essay papers for the exam's subjects
+ * @param {Array<{id:string,title:string,topic:string,read:boolean}>} o.essays  questions of the essay papers the student picked, already shuffled
  */
 function planForDay({ exam, today, stats, pinned = [], hasMistakes = false, subjectNames = new Map(), essays = [] }) {
   const daysLeft = daysBetween(today, exam.date);
@@ -113,7 +160,9 @@ function planForDay({ exam, today, stats, pinned = [], hasMistakes = false, subj
   const tasks = [];
   const used = new Set();
   let minutes = 0;
-  const fits = (m) => tasks.length === 0 || (minutes + m <= budget + 3 && tasks.length < MAX_TASKS);
+  const essaysToday = nextEssays(essays, essayCount({ budget, daysLeft }), { turn: daysLeft });
+  const reserved = essaysToday.length * MINUTES.essay; // kept free, so topics never push the essay out
+  const fits = (m) => (tasks.length === 0 && reserved < budget) || (minutes + reserved + m <= budget + 3 && tasks.length + essaysToday.length < MAX_TASKS);
   const add = (task) => {
     if (used.has(task.key) || !fits(task.minutes)) return false;
     tasks.push(task); used.add(task.key); minutes += task.minutes; return true;
@@ -148,18 +197,20 @@ function planForDay({ exam, today, stats, pinned = [], hasMistakes = false, subj
 
   if (hasMistakes) add({ key: "mistakes", type: "mistakes", title: "Go over your missed questions", detail: "Mistakes", minutes: MINUTES.mistakes, auto: true, link: "/mistakes" });
 
-  // One essay question every other day, for students with 30+ minutes, when there are papers.
-  if (essays.length && budget >= 30 && !revision && daysLeft % 2 === 0) {
-    const paper = essays[Math.floor(daysLeft / 2) % essays.length];
-    add({ key: `essay:${paper.id}`, type: "essay", title: "Answer one essay question", detail: paper.title, minutes: MINUTES.essay, auto: false, link: `/essays/paper/${paper.id}` });
-  }
-
   for (const t of weak.slice(WEAK_FIRST)) add(mcqTask(t, `last score ${t.lastPct}%`));
 
   // Still time left: revisit what they practised longest ago, then start upcoming new topics early.
   const stale = pool.filter((t) => t.attempts > 0 && !used.has(`mcq:${t.topicId}`)).sort((a, b) => a.lastAt - b.lastAt);
   for (const t of stale) add(mcqTask(t, "keep it fresh"));
   for (const t of unpractised.slice(take)) add(mcqTask(t, "new topic"));
+
+  // Mix the essays in with the quick reviews and MCQs, evenly spaced and never between a topic's
+  // quick review and its MCQs.
+  essaysToday.forEach((q, i) => {
+    let at = Math.round(((i + 1) * tasks.length) / (essaysToday.length + 1));
+    if (tasks[at - 1]?.type === "review") at += 1;
+    tasks.splice(at, 0, essayTask(q));
+  });
 
   return tasks;
 }
@@ -186,14 +237,16 @@ function forecast({ exam, today, stats, days = 6 }) {
 
 // Changes whenever something the plan is built from changes, so today's plan is rebuilt.
 function planStamp(exam, pinned) {
-  return [String(exam._id), exam.date, exam.minutesPerDay, [...(exam.subjectIds || [])].map(String).sort().join(","), [...(pinned || [])].map(String).sort().join(",")].join("|");
+  return [String(exam._id), exam.date, exam.minutesPerDay, ...(exam.essays == null ? [] : [`e:${[...exam.essays].sort().join(";")}`]), [...(exam.subjectIds || [])].map(String).sort().join(","), [...(pinned || [])].map(String).sort().join(",")].join("|");
 }
 
-// Which of a day's tasks the student's tests that day finished for them.
-function autoDone(tasks, results) {
+// Which of a day's tasks the student's tests that day finished for them. `essaysRead`: ids of the
+// essay questions whose answer they opened that day.
+function autoDone(tasks, results, essaysRead = new Set()) {
   const done = new Set();
   for (const t of tasks || []) {
     if (!t.auto) continue;
+    if (t.type === "essay") { if (essaysRead.has(t.key.slice(6))) done.add(t.key); continue; }
     const hit = (results || []).some((r) => {
       if (t.type === "mcq") return String(r.topicId || "") === String(t.topicId);
       if (t.type === "mock") return String(r.subjectId || "") === String(t.subjectId) && ["random", "subject"].includes(r.mode);
@@ -206,7 +259,7 @@ function autoDone(tasks, results) {
 }
 
 module.exports = {
-  planStamp, autoDone, mcqLink,
+  planStamp, autoDone, mcqLink, subjectWords, sameSubject, essayKey, essayCount, shuffleEssays, nextEssays, essayTask,
   MINUTES, MINUTE_CHOICES, WEAK_BELOW, REVISION_DAYS, MAX_TASKS, MIN_QUESTIONS,
   lagosDay, longDay, validDay, addDays, courseOrder, daysBetween, dayRange, weekday, activeExam, topicStats, planForDay, forecast, newTopicsPerDay,
 };

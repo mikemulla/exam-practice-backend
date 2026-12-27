@@ -120,15 +120,76 @@ test("the last three days are a timed mixed test plus weak topics, and the exam 
   assert.deepEqual(sp.planForDay({ exam: exam("2026-12-20"), today: "2026-12-20", stats: statsFor(list) }), []);
 });
 
-test("an essay question shows up every other day when there are papers", () => {
-  const stats = statsFor(topics(3));
-  const essays = [{ id: "p1", title: "O&G · Part II 2024" }];
-  const even = sp.planForDay({ exam: exam("2027-01-09"), today: "2026-12-20", stats, essays }); // 20 days left
-  const odd = sp.planForDay({ exam: exam("2027-01-09"), today: "2026-12-21", stats, essays });
-  assert.ok(even.some((t) => t.type === "essay" && t.link === "/essays/paper/p1"));
-  assert.ok(!odd.some((t) => t.type === "essay"));
-  const short = sp.planForDay({ exam: exam("2027-01-09", { minutesPerDay: 15 }), today: "2026-12-20", stats, essays });
-  assert.ok(!short.some((t) => t.type === "essay"));
+const essayList = (n, read = 0) => Array.from({ length: n }, (_, i) => ({ id: oid(900 + i), topic: `Essay topic ${i + 1}`, title: "O&G · Part II 2024 · Question 1", read: i < read }));
+const essaysOf = (tasks) => tasks.filter((t) => t.type === "essay");
+
+test("essays: one a day, topics can't push it out, and it sits among the other tasks", () => {
+  const stats = statsFor(topics(60), [], { reviews: topics(60).map((t) => t._id) });
+  const essays = essayList(5, 2);
+  for (const today of ["2026-12-20", "2026-12-21"]) {
+    const tasks = sp.planForDay({ exam: exam("2027-01-09", { minutesPerDay: 60 }), today, stats, essays });
+    assert.deepEqual(essaysOf(tasks).map((t) => t.link), [`/essays/q/${oid(902)}`]); // the first one not read yet
+    const at = tasks.findIndex((t) => t.type === "essay");
+    assert.ok(at > 0 && at < tasks.length - 1);
+    assert.notEqual(tasks[at - 1].type, "review"); // a quick review stays next to its MCQs
+    assert.ok(tasks.reduce((n, t) => n + t.minutes, 0) <= 63 && tasks.length <= 6);
+  }
+  const count = (minutesPerDay, today) => essaysOf(sp.planForDay({ exam: exam("2027-01-09", { minutesPerDay }), today, stats, essays })).length;
+  assert.deepEqual([count(15, "2026-12-20"), count(15, "2026-12-21"), count(30, "2026-12-21"), count(90, "2026-12-21")], [1, 0, 1, 2]);
+  assert.equal(sp.planForDay({ exam: exam("2027-01-09", { minutesPerDay: 15 }), today: "2026-12-20", stats, essays }).length, 1);
+});
+
+test("essays: none picked means none, last days keep them, and read ones come round again", () => {
+  const stats = statsFor(topics(10));
+  const count = (essays, today = "2026-12-20", extra = {}) => essaysOf(sp.planForDay({ exam: exam("2027-01-09", { minutesPerDay: 60, ...extra }), today, stats, essays })).length;
+  assert.equal(count([]), 0);
+  assert.equal(count(essayList(5), "2027-01-08"), 1);
+  assert.equal(count(essayList(5, 5)), 1);
+  assert.equal(count(essayList(5, 5), "2026-12-20", { minutesPerDay: 120 }), 2);
+});
+
+test("essays: papers are shuffled together, in the same order every day", () => {
+  const list = essayList(40);
+  const a = sp.shuffleEssays(list, "e1").map((q) => q.id);
+  assert.deepEqual(a, sp.shuffleEssays([...list].reverse(), "e1").map((q) => q.id));
+  assert.notDeepEqual(a, list.map((q) => q.id));
+  assert.notDeepEqual(a, sp.shuffleEssays(list, "e2").map((q) => q.id));
+  assert.ok(a.slice(0, 10).some((id) => list.findIndex((q) => q.id === id) >= 20)); // really mixed
+});
+
+test("essays: papers are matched to subjects however they are named", () => {
+  for (const [a, b] of [["OBGYN", "O&G"], ["PQ - OBGYN", "Obstetrics & Gynaecology"], ["Picture Test OBGYN", "Obstetrics and Gynecology"], ["PAEDS", "Paediatrics"], ["PQ -  PAEDS", "Pediatrics"], ["Anatomy", "Gross Anatomy"], ["PHYSIO", "Physiology"], ["Gynaecology", "O & G"]]) assert.ok(sp.sameSubject(a, b), `${a} = ${b}`);
+  for (const [a, b] of [["PQ - OBGYN", "Paediatrics"], ["PQ - PAEDS", "PQ - Surgery"], ["Picture Test OBGYN", "Pharmacology test"], ["Orthopaedics", "Paediatrics"], ["Pathology", "Physiology"]]) assert.ok(!sp.sameSubject(a, b), `${a} is not ${b}`);
+});
+
+test("routes: pick essay papers, add one by hand, it ticks itself when read", async () => {
+  clock.t = Date.parse("2026-12-20T09:00:00Z");
+  const read = [];
+  const groups = ["500|O&G|End of posting", "500|O&G|MB"].map((key) => ({ key }));
+  const { app } = setup({ essays: essayList(4), read, groups });
+  const body = { name: "O&G", date: "2027-01-10", subjectIds: [oid(1)], minutesPerDay: 60 };
+  await call(app, "POST", "/api/study-plan/exams", "u1", { ...body, essays: [] });
+  assert.deepEqual((await call(app, "GET", "/api/study-plan/subjects", "u1")).body.essays, groups);
+  const page = (await call(app, "GET", "/api/study-plan", "u1")).body;
+  assert.deepEqual(page.exam.essays, []);
+  assert.equal(essaysOf(page.tasks).length, 0);
+  assert.equal(page.canAddEssay, false);
+  assert.equal((await call(app, "POST", "/api/study-plan/today/essay", "u1")).status, 404);
+
+  await call(app, "PUT", `/api/study-plan/exams/${page.exam.id}`, "u1", { ...body, essays: ["500|O&G|MB", "500|O&G|MB", "400|Not mine|x"] });
+  const now = (await call(app, "GET", "/api/study-plan", "u1")).body; // today is rebuilt with an essay in it
+  assert.deepEqual(now.exam.essays, ["500|O&G|MB"]);
+  assert.deepEqual(essaysOf(now.tasks).map((t) => t.key), [`essay:${oid(900)}`]);
+  const added = await call(app, "POST", "/api/study-plan/today/essay", "u1");
+  assert.equal(essaysOf(added.body.tasks).length, 2);
+  read.push(oid(901));
+  const after = (await call(app, "GET", "/api/study-plan", "u1")).body;
+  assert.equal(after.tasks.find((t) => t.key === `essay:${oid(901)}`).doneByTest, true);
+  // Changing the time rebuilds today but keeps the one they added.
+  await call(app, "PUT", `/api/study-plan/exams/${page.exam.id}`, "u1", { ...body, minutesPerDay: 45 });
+  const rebuilt = (await call(app, "GET", "/api/study-plan", "u1")).body;
+  assert.deepEqual(rebuilt.exam.essays, ["500|O&G|MB"]);
+  assert.ok(rebuilt.tasks.some((t) => t.key === `essay:${oid(901)}`));
 });
 
 test("tests tick their tasks", () => {
@@ -212,7 +273,7 @@ function collection(docs = [], unique = null) {
   };
 }
 
-function setup() {
+function setup(opts = {}) {
   const list = [...topics(6, oid(1), "Obs"), ...topics(2, oid(2), "Gyn", 50)];
   const subjects = [
     { id: oid(1), name: "Obstetrics", level: 500, topics: 6 },
@@ -245,11 +306,13 @@ function setup() {
         stats: statsFor(t, mine),
         subjectNames: NAMES,
         hasMistakes: mine.some((r) => r.score < r.total),
-        essays: [],
+        essays: (ex.essays && !ex.essays.length ? [] : opts.essays || []).map((q) => ({ ...q, read: (opts.read || []).includes(q.id) })),
       };
     },
     resultsBetween: async (userId, start, end) => results.filter((r) => r.userId === String(userId) && new Date(r.createdAt) >= start && new Date(r.createdAt) < end),
+    essaysRead: async (userId, ids) => ids.filter((id) => (opts.read || []).includes(id)),
     subjectsFor: async () => subjects,
+    essayGroupsFor: async () => opts.groups || [],
     sendEmail: async (mail) => { mails.push(mail); },
     env: { PUSH_CRON_SECRET: "a-very-long-cron-secret" },
     now: () => new Date(clock.t),

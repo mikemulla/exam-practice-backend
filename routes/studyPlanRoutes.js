@@ -18,6 +18,8 @@ const MAX_SUBJECTS = 12;
 const MAX_PINNED = 10;
 const KEEP_PAST_EXAM_DAYS = 30;
 const CATCH_UP_DAYS = 3;
+const MAX_DAY_TASKS = 14;
+const MAX_ESSAY_GROUPS = 60;
 const validId = (v) => typeof v === "string" && mongoose.isValidObjectId(v);
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 const wrap = (fn) => async (req, res) => {
@@ -29,7 +31,6 @@ const wrap = (fn) => async (req, res) => {
 };
 const clip = (s, n) => String(s || "").replace(/\s+/g, " ").trim().slice(0, n);
 const plain = (d) => (d && typeof d.toObject === "function" ? d.toObject() : d);
-const words = (s) => String(s || "").toLowerCase().replace(/&/g, " and ").split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !["and", "the", "practice", "set"].includes(w));
 
 // Everything a plan is built from, read from the database. Swapped out in tests.
 async function loadPlanData(user, exam) {
@@ -39,6 +40,8 @@ async function loadPlanData(user, exam) {
   const QuickReview = require("../models/QuickReview");
   const TestResult = require("../models/TestResult");
   const EssayPaper = require("../models/EssayPaper");
+  const EssayQuestion = require("../models/EssayQuestion");
+  const EssayProgress = require("../models/EssayProgress");
   const subjects = (await Subject.find({ _id: { $in: exam.subjectIds || [] } }).select("name courseId level").lean())
     .filter((s) => canAccessSubject(s, user));
   const subjectIds = subjects.map((s) => s._id);
@@ -51,7 +54,7 @@ async function loadPlanData(user, exam) {
     Question.aggregate([{ $match: { topicId: { $in: topicIds } } }, { $group: { _id: "$topicId", n: { $sum: 1 } } }]),
     QuickReview.find({ topicId: { $in: topicIds }, isPublished: true }).select("topicId").lean(),
     TestResult.find({ userId: user._id, subjectId: { $in: subjectIds } }).select("topicId subjectId score total mode createdAt").sort({ createdAt: -1 }).limit(2000).lean(),
-    EssayPaper.find({ courseId: user.courseId, status: "published", level: { $lte: Number(user.level) } }).select("subject exam year").lean(),
+    EssayPaper.find({ courseId: user.courseId, status: "published", level: { $lte: Number(user.level) } }).select("subject exam year level").lean(),
   ]);
   const stats = sp.topicStats({
     topics,
@@ -61,18 +64,53 @@ async function loadPlanData(user, exam) {
     subjectNames,
   });
   const hasMistakes = results.some((r) => new Date(r.createdAt) >= since && Number(r.score) < Number(r.total));
-  // Essay papers whose subject shares a real word with one of the exam's subjects.
-  const subjectWords = subjects.map((s) => new Set(words(s.name)));
-  const essays = papers
-    .filter((p) => { const w = words(p.subject); return subjectWords.some((set) => w.some((x) => set.has(x))); })
-    .sort((a, b) => b.year - a.year)
-    .slice(0, 12)
-    .map((p) => ({ id: String(p._id), title: `${p.subject} · ${p.exam} ${p.year}` }));
+  // The questions of the essay papers the student picked for this exam.
+  const picked = exam.essays && new Set(exam.essays);
+  const mine = papers.filter((p) => (picked ? picked.has(sp.essayKey(p)) : subjects.some((s) => sp.sameSubject(s.name, p.subject))));
+  let essays = [];
+  if (mine.length) {
+    const [questions, read] = await Promise.all([
+      EssayQuestion.find({ paper: { $in: mine.map((p) => p._id) }, hidden: { $ne: true } }).select("paper order label marks topic answerSource reviewed").lean(),
+      EssayProgress.find({ user: user._id, read: true }).select("question").lean(),
+    ]);
+    const done = new Set(read.map((p) => String(p.question)));
+    const byPaper = new Map();
+    // Answers written by AI wait for an admin's check, the same rule as the essay pages.
+    for (const q of questions) if (q.answerSource !== "written" || q.reviewed) byPaper.set(String(q.paper), [...(byPaper.get(String(q.paper)) || []), q]);
+    essays = sp.shuffleEssays(mine.flatMap((p) => (byPaper.get(String(p._id)) || []).map((q) => ({
+      id: String(q._id), topic: clip(q.topic, 60), read: done.has(String(q._id)),
+      title: `${p.subject} · ${p.exam} ${p.year} · Question ${q.label}${q.marks ? ` · ${q.marks} marks` : ""}`,
+    }))), String(exam._id));
+  }
   return { stats, subjectNames, hasMistakes, essays };
 }
 
 async function loadResultsBetween(userId, start, end) {
   return require("../models/TestResult").find({ userId, createdAt: { $gte: start, $lt: end } }).select("topicId subjectId mode createdAt").lean();
+}
+
+// Essay questions (of these) whose answer the student opened between two times.
+async function loadEssaysRead(userId, ids, start, end) {
+  const rows = await require("../models/EssayProgress").find({ user: userId, question: { $in: ids.filter(validId) }, read: true, updatedAt: { $gte: start, $lt: end } }).select("question").lean();
+  return rows.map((r) => String(r.question));
+}
+
+// The essay papers of a student's class and earlier levels, grouped by subject and kind of exam.
+async function loadEssayGroups(user, subjects = []) {
+  const EssayPaper = require("../models/EssayPaper");
+  const papers = await EssayPaper.find({ courseId: user.courseId, status: "published", level: { $lte: Number(user.level) } }).select("subject exam year level questionCount").lean();
+  const groups = new Map();
+  for (const p of papers) {
+    const key = sp.essayKey(p);
+    const g = groups.get(key) || { key, level: p.level, subject: p.subject, exam: p.exam, papers: 0, questions: 0, from: p.year, to: p.year };
+    g.papers += 1; g.questions += Number(p.questionCount || 0);
+    g.from = Math.min(g.from, p.year); g.to = Math.max(g.to, p.year);
+    groups.set(key, g);
+  }
+  // `matches`: the subjects these papers belong to, so the form can put them first.
+  return [...groups.values()]
+    .sort((a, b) => b.level - a.level || a.subject.localeCompare(b.subject) || a.exam.localeCompare(b.exam))
+    .map((g) => ({ ...g, matches: subjects.filter((x) => sp.sameSubject(x.name, g.subject)).map((x) => x.id) }));
 }
 
 async function loadSubjects(user) {
@@ -147,7 +185,9 @@ function createStudyPlanRouter({
   authenticate = verifyUserToken,
   load = loadPlanData,
   resultsBetween = loadResultsBetween,
+  essaysRead = loadEssaysRead,
   subjectsFor = loadSubjects,
+  essayGroupsFor = loadEssayGroups,
   sendEmail = (...args) => require("../utils/emailClient").sendEmail(...args),
   Events = ClassEvent,
   adminAuth = verifyAdminToken,
@@ -166,7 +206,7 @@ function createStudyPlanRouter({
     return user;
   };
   const examView = (e, today) => ({
-    id: String(e._id), name: e.name, date: e.date, minutesPerDay: e.minutesPerDay,
+    id: String(e._id), name: e.name, date: e.date, minutesPerDay: e.minutesPerDay, essays: e.essays || null,
     subjectIds: (e.subjectIds || []).map(String), daysLeft: sp.daysBetween(today, e.date),
     eventId: e.eventId ? String(e.eventId) : null,
     calendarUrl: calendarPath({ id: e._id, name: e.name, date: e.date }),
@@ -204,8 +244,8 @@ function createStudyPlanRouter({
       data = await load(user, exam);
       const tasks = sp.planForDay({ exam, today: day, stats: data.stats, pinned: plan.pinned, hasMistakes: data.hasMistakes, subjectNames: data.subjectNames, essays: data.essays });
       if (doc) {
-        // Settings changed: rebuild, but keep ticks and tasks moved here from earlier days.
-        const carried = (doc.tasks || []).filter((t) => t.carried && !tasks.some((x) => x.key === t.key));
+        // Settings changed: rebuild, but keep ticks, essays they added and tasks moved here from earlier days.
+        const carried = (doc.tasks || []).filter((t) => (t.carried || t.added) && !tasks.some((x) => x.key === t.key));
         const all = [...tasks, ...carried];
         const keys = new Set(all.map((t) => t.key));
         doc = plain(await Days.findOneAndUpdate(
@@ -230,7 +270,9 @@ function createStudyPlanRouter({
   async function settle(userId, doc) {
     if (!doc) return doc;
     const { start, end } = sp.dayRange(doc.day);
-    const auto = [...sp.autoDone(doc.tasks, await resultsBetween(userId, start, end))];
+    const essayIds = doc.tasks.filter((t) => t.type === "essay" && t.auto).map((t) => t.key.slice(6));
+    const [results, read] = await Promise.all([resultsBetween(userId, start, end), essayIds.length ? essaysRead(userId, essayIds, start, end) : []]);
+    const auto = [...sp.autoDone(doc.tasks, results, new Set(read))];
     const done = new Set([...(doc.done || []), ...auto]);
     const complete = doc.tasks.length > 0 && doc.tasks.every((t) => done.has(t.key));
     const sameAuto = auto.length === (doc.autoDone || []).length && auto.every((k) => doc.autoDone.includes(k));
@@ -442,6 +484,7 @@ function createStudyPlanRouter({
     if (!exam) return res.json(out);
 
     const data = built || await load(me, exam);
+    out.canAddEssay = sp.nextEssays(data.essays, 1, { skip: new Set(tasks.map((t) => t.key)) }).length > 0;
     const practised = data.stats.filter((t) => t.attempts > 0).length;
     out.coverage = { practised, total: data.stats.length };
     const pinned = new Set((plan.pinned || []).map(String));
@@ -506,7 +549,8 @@ function createStudyPlanRouter({
   // Subjects the student can add to an exam (their level and earlier ones).
   router.get("/subjects", wrap(async (req, res) => {
     const user = await student(req.userId);
-    res.json({ level: user.level, subjects: await subjectsFor(user) });
+    const subjects = await subjectsFor(user);
+    res.json({ level: user.level, subjects, essays: await essayGroupsFor(user, subjects) });
   }));
 
   async function examInput(body, user) {
@@ -525,7 +569,13 @@ function createStudyPlanRouter({
     if (!ids.every((id) => allowed.has(id))) throw httpError(400, "One of those subjects isn't available for your course and level.");
     const minutes = Number(body?.minutesPerDay);
     const minutesPerDay = sp.MINUTE_CHOICES.includes(minutes) ? minutes : 45;
-    return { name, date, subjectIds: ids, minutesPerDay };
+    // Essay papers are optional. A choice whose papers were since taken down is dropped, not refused.
+    const essays = {};
+    if (Array.isArray(body?.essays)) {
+      const open = new Set((await essayGroupsFor(user)).map((g) => g.key));
+      essays.essays = [...new Set(body.essays.map(String))].filter((k) => open.has(k)).slice(0, MAX_ESSAY_GROUPS);
+    }
+    return { name, date, subjectIds: ids, minutesPerDay, ...essays };
   }
 
   // "Add to my plan" on a class event: the event must be for this student's class.
@@ -593,6 +643,20 @@ function createStudyPlanRouter({
     const after = await settle(req.userId, await Days.findOne({ _id: doc._id }).lean());
     const tasks = taskViews(after);
     res.json({ tasks, progress: progress(tasks), completed: Boolean(after.completedAt) });
+  }));
+
+  // "Add an essay question": one more for today, the next one they haven't read.
+  router.post("/today/essay", wrap(async (req, res) => {
+    const { doc, exam } = await today(req.userId);
+    if (!doc) throw httpError(404, "Add an exam first.");
+    if (doc.tasks.length >= MAX_DAY_TASKS) throw httpError(409, "Today's plan is full. Finish a few tasks first.");
+    const { essays } = await load(await student(req.userId), exam);
+    const [next] = sp.nextEssays(essays, 1, { skip: new Set(doc.tasks.map((t) => t.key)) });
+    if (!next) throw httpError(404, "There are no more questions in the essay papers you picked. Edit the exam to pick more.");
+    const task = { ...sp.essayTask(next), added: true };
+    await Days.updateOne({ _id: doc._id }, { $push: { tasks: { $each: [task] } } });
+    const tasks = taskViews(await settle(req.userId, await Days.findOne({ _id: doc._id }).lean()));
+    res.json({ tasks, progress: progress(tasks), title: task.title });
   }));
 
   // "Missed a day? Move to today": brings an earlier day's unfinished tasks into today.
