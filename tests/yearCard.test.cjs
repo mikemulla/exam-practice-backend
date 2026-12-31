@@ -92,3 +92,26 @@ test('the most consistent students go first when the daily limit is reached', as
   await runYearCards(w.deps, { now: NOW, cap: 2 });
   assert.deepEqual(w.sent, ['s2@x.ng', 's4@x.ng']);
 });
+test('recap in the app: 26 December to 31 January, only with tests, same numbers as the email', async () => {
+  const { recapYear, loadRecap } = require('../utils/yearCard');
+  const y = d => recapYear(new Date(d));
+  assert.equal(y('2026-12-25T22:59:00Z'), null); assert.equal(y('2026-12-31T12:00:00Z'), 2026);
+  assert.equal(y('2026-12-31T23:30:00Z'), 2026); assert.equal(y('2027-01-31T22:59:00Z'), 2026); assert.equal(y('2027-01-31T23:00:00Z'), null);
+  const chain = v => { const p = Promise.resolve(v); ['select', 'populate', 'lean', 'sort', 'limit'].forEach(k => (p[k] = () => p)); return p; };
+  const deps = r => ({ User: { findById: () => chain({ fullName: 'ADA Obi', createdAt: '2026-10-05T10:00:00Z', inviteCode: 'ABC' }) }, TestResult: { find: () => chain(r) } });
+  const r = await loadRecap(deps(results), oid(1), NOW);
+  assert.equal(r.firstName, 'Ada'); assert.equal(r.questions, 55); assert.equal(r.period, 'Oct – Dec 2026'); assert.equal(r.code, 'ABC'); assert.equal(r.average, 55); assert.equal(r.bestTopic.score, 80); assert.equal(r.rematch, null); assert.equal(r.titles.other, 'The Fresh Start');
+  assert.deepEqual(await loadRecap(deps([]), oid(1), NOW), { show: false });
+  assert.deepEqual(await loadRecap(deps(results), oid(1), new Date('2027-03-01')), { show: false });
+});
+test('rematch: the oldest question still wrong that fits a phone, never one fixed later or with a picture', () => {
+  const { pickRematch } = require('../utils/yearCard');
+  const q = (n, sel, over = {}) => ({ questionId: oid(n), questionText: `Which option is right, number ${n}?`, options: ['Aa', ' Bb  b', 'Cc'], correctAnswer: ' Bb  b', selectedAnswer: sel, explanation: 'Bb b is right. ' + 'x'.repeat(300), ...over });
+  const rs = [
+    { subjectId: 's', createdAt: '2026-10-01', answers: [q(1, 'Aa'), q(2, 'Aa', { hasImage: true }), q(3, null), q(4, 'Aa', { options: ['Aa', ' Bb  b', 'z'.repeat(60)] })] },
+    { subjectId: 's', createdAt: '2026-10-31T23:30:00Z', answers: [q(5, 'Cc')] }, // 1 November in Lagos
+    { subjectId: 's', createdAt: '2026-12-01', answers: [q(1, ' Bb  b'), q(6, 'Aa')] },
+  ];
+  assert.deepEqual(pickRematch(rs), { month: 'November', question: 'Which option is right, number 5?', options: ['Aa', 'Bb b', 'Cc'], previous: 2, correct: 1, explanation: 'Bb b is right.' });
+  assert.equal(pickRematch([]), null);
+});

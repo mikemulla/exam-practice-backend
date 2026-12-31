@@ -2,6 +2,7 @@ const express = require("express");
 const crypto = require("crypto");
 const { verifyAdminToken, verifyUserToken } = require("../middleware/authMiddleware");
 const { runWeeklyDigest, loadDigestFor, renderDigestEmail, verifyUnsubscribeToken } = require("../utils/weeklyDigest");
+const { loadRecap } = require("../utils/yearCard");
 
 const isEmail = (v) => typeof v === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) && v.length <= 200;
 const configured = () => Boolean(process.env.BREVO_API_KEY && process.env.EMAIL_FROM_EMAIL);
@@ -38,6 +39,16 @@ function createDigestRouter(deps) {
     if (typeof req.body?.weeklyDigest !== "boolean") return res.status(400).json({ message: "weeklyDigest must be true or false" });
     await User.updateOne({ _id: req.userId }, { $set: { weeklyDigest: req.body.weeklyDigest } });
     res.json({ weeklyDigest: req.body.weeklyDigest });
+  });
+
+  // "See your 2026 recap" on the dashboard.
+  router.get("/recap", verifyUserToken, async (req, res) => {
+    try {
+      res.json(await loadRecap({ User, TestResult }, req.userId, now()));
+    } catch (error) {
+      console.error("Recap failed:", error.message);
+      res.status(500).json({ message: "Couldn't load your recap. Please try again." });
+    }
   });
 
   // From the link in the email: no login needed, the signed link proves who it is.
