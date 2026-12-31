@@ -44,6 +44,8 @@ const userSchema = new mongoose.Schema(
     // Logins issued before this time can't be renewed (set when the password is reset).
     passwordChangedAt: { type: Date, default: null },
     lastDigestAt: { type: Date, default: null },
+    // The year of the last New Year card they were sent (utils/yearCard.js), so nobody gets it twice.
+    yearCardYear: { type: Number, default: null },
     // Activity tracking for the admin "who's online" views.
     lastSeenAt: { type: Date, default: null, index: true },
     lastSeenEstimated: { type: Boolean, default: false }, // filled in from an old test, before tracking began

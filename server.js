@@ -330,6 +330,23 @@ if (process.env.DIGEST_AUTO !== "off" && process.env.NODE_ENV !== "test") {
   setTimeout(tick, 60 * 1000).unref();
 }
 
+// New Year card with each student's totals for the year: 1 January from 8am Lagos time (2 January for anyone left over).
+// Each student gets it once. Set YEARCARD_AUTO=off to disable.
+if (process.env.YEARCARD_AUTO !== "off" && process.env.NODE_ENV !== "test") {
+  const { isYearCardWindow, runYearCards } = require("./utils/yearCard");
+  const cardTick = () => {
+    if (!isYearCardWindow(new Date()) || !process.env.BREVO_API_KEY || !process.env.EMAIL_FROM_EMAIL) return;
+    runYearCards({
+      User: require("./models/User"),
+      TestResult: require("./models/TestResult"),
+      DigestRun: require("./models/DigestRun"),
+      sendEmail: require("./utils/emailClient").sendEmail,
+    }).catch((error) => console.error("New Year cards failed:", error));
+  };
+  setInterval(cardTick, 10 * 60 * 1000).unref();
+  setTimeout(cardTick, 60 * 1000).unref();
+}
+
 // Daily 7pm reminder notifications (web push). An outside scheduler can call
 // POST /api/push/run at 7pm Lagos time; the hourly check below is a backup for when the server is awake.
 const { createDefaultPushRouter } = require("./routes/pushRoutes");
